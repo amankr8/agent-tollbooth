@@ -38,9 +38,20 @@ export default function SignInPage() {
     <div className="flex min-h-screen items-center justify-center px-6 py-12">
       <div className="w-full max-w-md space-y-6 rounded-2xl border border-slate-800 bg-slate-900/80 p-8 shadow-xl">
         <div>
-          <span className="rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-0.5 text-xs font-medium text-indigo-300">
-            Agent Tollbooth
-          </span>
+          <div className="flex items-center justify-between">
+            <Link
+              href="/"
+              className="rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-0.5 text-xs font-medium text-indigo-300 transition hover:bg-indigo-500/20"
+            >
+              Agent Tollbooth
+            </Link>
+            <Link
+              href="/"
+              className="text-xs text-slate-400 transition hover:text-white"
+            >
+              ← Back to home
+            </Link>
+          </div>
           <h1 className="mt-3 text-2xl font-bold text-white">
             Publisher Sign In
           </h1>

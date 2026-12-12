@@ -315,9 +315,12 @@ export function DashboardClient({
       <header className="flex flex-col justify-between gap-4 border-b border-slate-800 pb-6 sm:flex-row sm:items-center">
         <div>
           <div className="flex items-center gap-3">
-            <h1 className="text-2xl font-bold tracking-tight text-white">
+            <Link
+              href="/"
+              className="text-2xl font-bold tracking-tight text-white transition hover:text-indigo-300"
+            >
               Agent Tollbooth
-            </h1>
+            </Link>
             <span className="rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-0.5 text-xs font-medium text-indigo-300">
               x402 v2 Prototype
             </span>
