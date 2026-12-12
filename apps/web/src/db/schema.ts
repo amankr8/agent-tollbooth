@@ -1,5 +1,6 @@
 import {
   bigint,
+  index,
   integer,
   pgEnum,
   pgTable,
@@ -69,6 +70,7 @@ export const botPolicies = pgTable("bot_policies", {
     .notNull()
     .references(() => sites.id, { onDelete: "cascade" }),
   botPattern: text("bot_pattern").notNull(),
+  position: integer("position").default(0).notNull(),
   pathPattern: text("path_pattern").default("/blog/*").notNull(),
   action: policyActionEnum("action").default("CHARGE").notNull(),
   priceMicroUsd: integer("price_micro_usd").default(5000).notNull(),
@@ -77,28 +79,36 @@ export const botPolicies = pgTable("bot_policies", {
     .notNull(),
 });
 
-export const crawlEvents = pgTable("crawl_events", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  siteId: uuid("site_id").references(() => sites.id, { onDelete: "set null" }),
-  domain: text("domain").notNull(),
-  path: text("path").notNull(),
-  userAgent: text("user_agent").notNull(),
-  botName: text("bot_name").notNull(),
-  classification: botClassificationEnum("classification").notNull(),
-  actionTaken: policyActionEnum("action_taken").notNull(),
-  statusCode: integer("status_code").notNull(),
-  priceMicroUsd: integer("price_micro_usd").default(0).notNull(),
-  revenueMicroUsd: integer("revenue_micro_usd").default(0).notNull(),
-  missedRevenueMicroUsd: integer("missed_revenue_micro_usd")
-    .default(0)
-    .notNull(),
-  paymentMethod: paymentMethodEnum("payment_method").default("NONE").notNull(),
-  txHash: text("tx_hash"),
-  latencyMs: integer("latency_ms").default(0).notNull(),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .defaultNow()
-    .notNull(),
-});
+export const crawlEvents = pgTable(
+  "crawl_events",
+  {
+    // Matches the CrawlEvent.id emitted at the edge, so stream re-delivery is idempotent.
+    id: uuid("id").primaryKey(),
+    siteId: uuid("site_id").references(() => sites.id, { onDelete: "set null" }),
+    domain: text("domain").notNull(),
+    path: text("path").notNull(),
+    userAgent: text("user_agent").notNull(),
+    botName: text("bot_name").notNull(),
+    classification: botClassificationEnum("classification").notNull(),
+    actionTaken: policyActionEnum("action_taken").notNull(),
+    statusCode: integer("status_code").notNull(),
+    priceMicroUsd: integer("price_micro_usd").default(0).notNull(),
+    revenueMicroUsd: integer("revenue_micro_usd").default(0).notNull(),
+    missedRevenueMicroUsd: integer("missed_revenue_micro_usd")
+      .default(0)
+      .notNull(),
+    paymentMethod: paymentMethodEnum("payment_method").default("NONE").notNull(),
+    txHash: text("tx_hash"),
+    cacheStatus: text("cache_status"),
+    latencyMs: integer("latency_ms").default(0).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    index("crawl_events_domain_created_at_idx").on(t.domain, t.createdAt),
+  ],
+);
 
 export const agentWallets = pgTable("agent_wallets", {
   id: uuid("id").defaultRandom().primaryKey(),

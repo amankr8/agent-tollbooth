@@ -10,7 +10,7 @@ import {
   type SitePolicy,
   type X402Config,
 } from "@agent-tollbooth/edge-sdk";
-import { eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { botPolicies, getDb, sites, tenants } from "@/db";
 
 declare global {
@@ -56,14 +56,62 @@ export async function getOrSeedSitePolicy(
   if (existing) {
     return existing;
   }
+
+  // Cache miss: Postgres is the source of truth, so rehydrate Redis from it.
+  const fromDb = await loadPolicyFromDb(domain);
+  if (fromDb) {
+    await store.setPolicy(domain, fromDb);
+    return fromDb;
+  }
+
   const seeded = createDefaultSitePolicy(domain);
-  await store.setPolicy(domain, seeded);
+  await syncPolicyWriteThrough(seeded);
   return seeded;
 }
 
 /**
- * Write-through policy sync: updates the edge PolicyStore (Redis / In-Memory)
- * and persists to PostgreSQL if DATABASE_URL is configured.
+ * Reads a site's policy from PostgreSQL, or null if Postgres is not configured
+ * or the site is not registered.
+ */
+export async function loadPolicyFromDb(
+  domainInput: string,
+): Promise<SitePolicy | null> {
+  const db = getDb();
+  if (!db) return null;
+
+  const domain = normalizeDomain(domainInput);
+  const siteRows = await db
+    .select()
+    .from(sites)
+    .where(eq(sites.domain, domain))
+    .limit(1);
+  const site = siteRows[0];
+  if (!site) return null;
+
+  const ruleRows = await db
+    .select()
+    .from(botPolicies)
+    .where(eq(botPolicies.siteId, site.id))
+    .orderBy(asc(botPolicies.position));
+
+  return {
+    domain,
+    defaultAction: site.defaultAction,
+    defaultPriceUsd: site.defaultPriceMicroUsd / 1_000_000,
+    rules: ruleRows.map((r) => ({
+      botPattern: r.botPattern,
+      pathPattern: r.pathPattern,
+      action: r.action,
+      priceUsd: r.priceMicroUsd / 1_000_000,
+    })),
+    updatedAt: site.updatedAt.toISOString(),
+  };
+}
+
+/**
+ * Write-through policy sync: persists to PostgreSQL (source of truth) first when
+ * DATABASE_URL is configured, then updates the edge PolicyStore (Redis / In-Memory)
+ * that the middleware reads from.
  */
 export async function syncPolicyWriteThrough(
   policy: SitePolicy,
@@ -76,11 +124,18 @@ export async function syncPolicyWriteThrough(
     updatedAt: new Date().toISOString(),
   };
 
+  const persistedToDb = await persistPolicyToDb(normalizedPolicy);
   await store.setPolicy(domain, normalizedPolicy);
+  return { persistedToDb };
+}
 
+async function persistPolicyToDb(
+  normalizedPolicy: SitePolicy,
+): Promise<boolean> {
+  const domain = normalizedPolicy.domain;
   const db = getDb();
   if (!db) {
-    return { persistedToDb: false };
+    return false;
   }
 
   try {
@@ -103,7 +158,7 @@ export async function syncPolicyWriteThrough(
     }
 
     if (!tenantId) {
-      return { persistedToDb: false };
+      return false;
     }
 
     const existingSite = await db
@@ -141,23 +196,32 @@ export async function syncPolicyWriteThrough(
     }
 
     if (siteId) {
-      await db.delete(botPolicies).where(eq(botPolicies.siteId, siteId));
+      // Replace the rule set atomically (neon-http batches run in one transaction).
+      const deleteRules = db
+        .delete(botPolicies)
+        .where(eq(botPolicies.siteId, siteId));
       if (normalizedPolicy.rules.length > 0) {
-        await db.insert(botPolicies).values(
-          normalizedPolicy.rules.map((rule) => ({
-            siteId,
-            botPattern: rule.botPattern,
-            pathPattern: rule.pathPattern,
-            action: rule.action,
-            priceMicroUsd: Math.round(rule.priceUsd * 1_000_000),
-          })),
-        );
+        await db.batch([
+          deleteRules,
+          db.insert(botPolicies).values(
+            normalizedPolicy.rules.map((rule, position) => ({
+              siteId,
+              position,
+              botPattern: rule.botPattern,
+              pathPattern: rule.pathPattern,
+              action: rule.action,
+              priceMicroUsd: Math.round(rule.priceUsd * 1_000_000),
+            })),
+          ),
+        ]);
+      } else {
+        await deleteRules;
       }
     }
 
-    return { persistedToDb: true };
+    return true;
   } catch (err) {
     console.warn("[tollbooth] Postgres sync skipped:", err);
-    return { persistedToDb: false };
+    return false;
   }
 }

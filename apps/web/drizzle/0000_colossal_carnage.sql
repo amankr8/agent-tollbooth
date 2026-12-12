@@ -17,6 +17,7 @@ CREATE TABLE "bot_policies" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"site_id" uuid NOT NULL,
 	"bot_pattern" text NOT NULL,
+	"position" integer DEFAULT 0 NOT NULL,
 	"path_pattern" text DEFAULT '/blog/*' NOT NULL,
 	"action" "policy_action" DEFAULT 'CHARGE' NOT NULL,
 	"price_micro_usd" integer DEFAULT 5000 NOT NULL,
@@ -24,7 +25,7 @@ CREATE TABLE "bot_policies" (
 );
 --> statement-breakpoint
 CREATE TABLE "crawl_events" (
-	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"id" uuid PRIMARY KEY NOT NULL,
 	"site_id" uuid,
 	"domain" text NOT NULL,
 	"path" text NOT NULL,
@@ -38,6 +39,7 @@ CREATE TABLE "crawl_events" (
 	"missed_revenue_micro_usd" integer DEFAULT 0 NOT NULL,
 	"payment_method" "payment_method" DEFAULT 'NONE' NOT NULL,
 	"tx_hash" text,
+	"cache_status" text,
 	"latency_ms" integer DEFAULT 0 NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
@@ -80,4 +82,5 @@ ALTER TABLE "crawl_events" ADD CONSTRAINT "crawl_events_site_id_sites_id_fk" FOR
 ALTER TABLE "ledger_entries" ADD CONSTRAINT "ledger_entries_site_id_sites_id_fk" FOREIGN KEY ("site_id") REFERENCES "public"."sites"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "ledger_entries" ADD CONSTRAINT "ledger_entries_wallet_id_agent_wallets_id_fk" FOREIGN KEY ("wallet_id") REFERENCES "public"."agent_wallets"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "ledger_entries" ADD CONSTRAINT "ledger_entries_crawl_event_id_crawl_events_id_fk" FOREIGN KEY ("crawl_event_id") REFERENCES "public"."crawl_events"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "sites" ADD CONSTRAINT "sites_tenant_id_tenants_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."tenants"("id") ON DELETE cascade ON UPDATE no action;
+ALTER TABLE "sites" ADD CONSTRAINT "sites_tenant_id_tenants_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."tenants"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "crawl_events_domain_created_at_idx" ON "crawl_events" USING btree ("domain","created_at");

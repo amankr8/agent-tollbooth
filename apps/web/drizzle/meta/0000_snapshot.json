@@ -1,5 +1,5 @@
 {
-  "id": "82f6e24e-3288-49dc-856f-c7e1b4bd465f",
+  "id": "cf19939a-beca-429f-a577-1c012fef5049",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -94,6 +94,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
         "path_pattern": {
           "name": "path_pattern",
           "type": "text",
@@ -154,8 +161,7 @@
           "name": "id",
           "type": "uuid",
           "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
+          "notNull": true
         },
         "site_id": {
           "name": "site_id",
@@ -242,6 +248,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "cache_status": {
+          "name": "cache_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "latency_ms": {
           "name": "latency_ms",
           "type": "integer",
@@ -257,7 +269,29 @@
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "crawl_events_domain_created_at_idx": {
+          "name": "crawl_events_domain_created_at_idx",
+          "columns": [
+            {
+              "expression": "domain",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "crawl_events_site_id_sites_id_fk": {
           "name": "crawl_events_site_id_sites_id_fk",

@@ -293,12 +293,12 @@ export class FallbackPolicyStore implements PolicyStore {
 
   async getPolicy(domain: string): Promise<SitePolicy | null> {
     try {
-      const policy = await this.primary.getPolicy(domain);
-      if (policy) return policy;
+      // Redis is authoritative when reachable: a miss means "no policy", not "use defaults".
+      return await this.primary.getPolicy(domain);
     } catch (err) {
       this.warnFallback(err);
+      return this.fallback.getPolicy(domain);
     }
-    return this.fallback.getPolicy(domain);
   }
 
   async setPolicy(domain: string, policy: SitePolicy): Promise<void> {
@@ -334,22 +334,21 @@ export class FallbackPolicyStore implements PolicyStore {
   }
 
   async recordCrawlEvent(event: CrawlEvent): Promise<void> {
-    await this.fallback.recordCrawlEvent(event);
     try {
       await this.primary.recordCrawlEvent(event);
     } catch (err) {
       this.warnFallback(err);
+      await this.fallback.recordCrawlEvent(event);
     }
   }
 
   async listCrawlEvents(limit = 50): Promise<CrawlEvent[]> {
     try {
-      const remoteEvents = await this.primary.listCrawlEvents(limit);
-      if (remoteEvents.length > 0) return remoteEvents;
+      return await this.primary.listCrawlEvents(limit);
     } catch (err) {
       this.warnFallback(err);
+      return this.fallback.listCrawlEvents(limit);
     }
-    return this.fallback.listCrawlEvents(limit);
   }
 }
 
