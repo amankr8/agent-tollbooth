@@ -119,8 +119,8 @@ export default async function LandingPage() {
           </div>
 
           {/* Live Protocol Card */}
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-6 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3 text-xs">
+          <div className="min-w-0 overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/80 p-6 shadow-2xl">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3 text-xs">
               <span className="font-mono text-slate-400">
                 GET /blog/sourdough-guide
               </span>
@@ -130,38 +130,38 @@ export default async function LandingPage() {
             </div>
 
             <div className="mt-4 space-y-4 font-mono text-xs">
-              <div className="rounded-lg border border-amber-500/30 bg-slate-950 p-3.5">
+              <div className="overflow-hidden rounded-lg border border-amber-500/30 bg-slate-950 p-3.5">
                 <p className="font-semibold text-amber-300">
                   ← HTTP/1.1 402 Payment Required
                 </p>
-                <p className="mt-1 text-slate-400">
+                <p className="mt-1 break-all text-slate-400">
                   PAYMENT-REQUIRED: eyJ4NDAyVmVyc2lvbiI6MiwiYWNjZXB0cyI6W3sibmV0d29yayI6ImVpcDE1NTo4NDUzMiIsImFtb3VudCI6IjUwMDAifV19
                 </p>
-                <p className="text-slate-400">
+                <p className="mt-1 break-words text-slate-400">
                   X-Prepaid-Realm: Bearer realm=&quot;agent-tollbooth&quot;
                 </p>
               </div>
 
-              <div className="rounded-lg border border-indigo-500/30 bg-slate-950 p-3.5">
+              <div className="overflow-hidden rounded-lg border border-indigo-500/30 bg-slate-950 p-3.5">
                 <p className="font-semibold text-indigo-300">
                   → Retry with EIP-712 Signature or Prepaid Key
                 </p>
-                <p className="mt-1 text-slate-400">
+                <p className="mt-1 break-all text-slate-400">
                   PAYMENT-SIGNATURE: eyJ4NDAyVmVyc2lvbiI6MiwicGF5bG9hZCI6eyJzaWduYXR1cmUiOiIweC4uLiJ9fQ==
                 </p>
-                <p className="text-slate-500">
+                <p className="mt-1 break-words text-slate-500">
                   // or Authorization: Bearer agt_live_...
                 </p>
               </div>
 
-              <div className="rounded-lg border border-emerald-500/30 bg-slate-950 p-3.5">
+              <div className="overflow-hidden rounded-lg border border-emerald-500/30 bg-slate-950 p-3.5">
                 <p className="font-semibold text-emerald-400">
                   ← HTTP/1.1 200 OK · Content-Type: text/markdown
                 </p>
-                <p className="mt-1 text-slate-400">
+                <p className="mt-1 break-words text-slate-400">
                   X-Tollbooth-Cache: HIT · PAYMENT-RESPONSE: settled
                 </p>
-                <pre className="mt-2 whitespace-pre-wrap text-slate-200">
+                <pre className="mt-2 whitespace-pre-wrap break-words text-slate-200">
                   {`# The Science of High-Hydration Sourdough
 > By Elena Vance
 
