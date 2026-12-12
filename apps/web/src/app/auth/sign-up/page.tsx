@@ -27,7 +27,7 @@ export default function SignUpPage() {
         setError(signUpError.message ?? "Could not create account");
         return;
       }
-      router.push("/");
+      router.push("/dashboard");
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Sign-up failed");

@@ -20,7 +20,10 @@ export default function SourdoughGuidePage() {
             </span>
             <nav className="hidden gap-5 text-sm text-stone-600 sm:flex">
               <Link href="/" className="hover:text-stone-900">
-                Tollbooth Dashboard
+                Home
+              </Link>
+              <Link href="/dashboard" className="hover:text-stone-900">
+                Dashboard
               </Link>
               <a href="#formula" className="hover:text-stone-900">
                 Formula

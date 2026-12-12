@@ -83,8 +83,8 @@ export async function POST(request: NextRequest) {
     const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? request.nextUrl.origin;
     const link = await stripe.accountLinks.create({
       account: accountId,
-      refresh_url: `${appUrl}/?connect=refresh`,
-      return_url: `${appUrl}/?connect=complete`,
+      refresh_url: `${appUrl}/dashboard?connect=refresh`,
+      return_url: `${appUrl}/dashboard?connect=complete`,
       type: "account_onboarding",
     });
 

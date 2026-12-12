@@ -11,6 +11,7 @@ import type {
 } from "@agent-tollbooth/edge-sdk";
 import { authClient } from "@/lib/auth/client";
 import type { TenantSiteSummary } from "@/lib/tollbooth";
+import { SetupWizard } from "@/components/SetupWizard";
 
 interface EventsSummary {
   totalHits: number;
@@ -564,6 +565,16 @@ export function DashboardClient({
           </p>
         </section>
       )}
+
+      {/* 5-Minute Connector Setup Wizard */}
+      <SetupWizard
+        domain={selectedDomain}
+        siteKey={
+          mintedSiteKey && mintedSiteKey.domain === selectedDomain
+            ? mintedSiteKey.key
+            : null
+        }
+      />
 
       {/* CLI Quickstart */}
       <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-6">

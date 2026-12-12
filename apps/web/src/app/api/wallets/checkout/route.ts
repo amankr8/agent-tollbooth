@@ -72,8 +72,8 @@ export async function POST(request: NextRequest) {
           apiKeyHash,
           amountMicroUsd: String(amountMicroUsd),
         },
-        success_url: `${appUrl}/?topup=success`,
-        cancel_url: `${appUrl}/?topup=cancelled`,
+        success_url: `${appUrl}/dashboard?topup=success`,
+        cancel_url: `${appUrl}/dashboard?topup=cancelled`,
       });
 
       return NextResponse.json({
