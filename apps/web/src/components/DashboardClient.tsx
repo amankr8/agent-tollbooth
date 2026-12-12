@@ -15,10 +15,21 @@ interface EventsSummary {
   seoBypasses: number;
   blockedHits: number;
   shadowHits: number;
+  robotsBypasses: number;
+  spoofedSeoHits: number;
   challengesIssued: number;
   paidConversions: number;
   collectedRevenueUsd: number;
   missedRevenueUsd: number;
+}
+
+interface LedgerEntryView {
+  id: string;
+  entryType: "TOPUP" | "CRAWL_DEBIT" | "PUBLISHER_CREDIT" | "PAYOUT";
+  amountUsd: number;
+  txHash: string | null;
+  network: string | null;
+  createdAt: string;
 }
 
 interface DashboardClientProps {
@@ -27,6 +38,7 @@ interface DashboardClientProps {
   databaseConnected: boolean;
   initialEvents: CrawlEvent[];
   initialSummary: EventsSummary;
+  initialLedger: LedgerEntryView[];
 }
 
 const ACTION_BADGE: Record<PolicyAction, string> = {
@@ -42,11 +54,13 @@ export function DashboardClient({
   databaseConnected,
   initialEvents,
   initialSummary,
+  initialLedger,
 }: DashboardClientProps) {
   const [policy, setPolicy] = useState<SitePolicy>(initialPolicy);
   const [storeMode, setStoreMode] = useState(initialStoreMode);
   const [events, setEvents] = useState<CrawlEvent[]>(initialEvents);
   const [summary, setSummary] = useState<EventsSummary>(initialSummary);
+  const [ledger, setLedger] = useState<LedgerEntryView[]>(initialLedger);
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -59,10 +73,12 @@ export function DashboardClient({
         const data = (await res.json()) as {
           events: CrawlEvent[];
           summary: EventsSummary;
+          ledger?: LedgerEntryView[];
           storeMode: string;
         };
         setEvents(data.events);
         setSummary(data.summary);
+        if (data.ledger) setLedger(data.ledger);
         setStoreMode(data.storeMode);
       }
     } finally {
@@ -169,7 +185,7 @@ export function DashboardClient({
             {summary.aiBotHits}
           </p>
           <p className="mt-1 text-xs text-slate-400">
-            {summary.seoBypasses} SEO bot bypasses
+            {summary.seoBypasses} verified SEO · {summary.spoofedSeoHits} spoofed
           </p>
         </div>
         <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
@@ -202,7 +218,8 @@ export function DashboardClient({
             ${summary.missedRevenueUsd.toFixed(4)}
           </p>
           <p className="mt-1 text-xs text-slate-400">
-            {summary.shadowHits} Shadow hits · {summary.blockedHits} blocked
+            {summary.robotsBypasses} robots.txt bypasses · {summary.blockedHits}{" "}
+            blocked
           </p>
         </div>
       </section>
@@ -357,7 +374,19 @@ export function DashboardClient({
                       {new Date(evt.timestamp).toLocaleTimeString()}
                     </td>
                     <td className="py-2.5 pr-4 font-medium text-white">
-                      {evt.botName}
+                      <div className="flex items-center gap-1.5">
+                        <span>{evt.botName}</span>
+                        {evt.spoofedSeo && (
+                          <span className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300">
+                            SPOOFED
+                          </span>
+                        )}
+                        {evt.robotsBypass && !evt.spoofedSeo && (
+                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
+                            robots.txt
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="py-2.5 pr-4 font-mono text-slate-300">
                       {evt.path}
@@ -394,6 +423,62 @@ export function DashboardClient({
                     </td>
                     <td className="py-2.5 font-mono text-slate-400">
                       {evt.latencyMs}ms
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </section>
+      {/* Publisher Earnings Ledger */}
+      <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-6">
+        <div className="border-b border-slate-800 pb-4">
+          <h2 className="text-lg font-semibold text-white">
+            Publisher Earnings Ledger
+          </h2>
+          <p className="text-xs text-slate-400">
+            Settled x402 publisher credits persisted to PostgreSQL{" "}
+            <code className="text-slate-300">ledger_entries</code>
+          </p>
+        </div>
+        <div className="mt-4 overflow-x-auto">
+          {ledger.length === 0 ? (
+            <p className="py-6 text-center text-sm text-slate-500">
+              No settled ledger entries yet. Run a paid{" "}
+              <code className="text-slate-300">test-agent</code> crawl to record
+              a publisher credit.
+            </p>
+          ) : (
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-800 uppercase text-slate-400">
+                <tr>
+                  <th className="py-2.5 pr-4">Time</th>
+                  <th className="py-2.5 pr-4">Type</th>
+                  <th className="py-2.5 pr-4">Amount</th>
+                  <th className="py-2.5 pr-4">Network</th>
+                  <th className="py-2.5">Tx Hash</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {ledger.map((row) => (
+                  <tr key={row.id}>
+                    <td className="py-2.5 pr-4 font-mono text-slate-400">
+                      {new Date(row.createdAt).toLocaleTimeString()}
+                    </td>
+                    <td className="py-2.5 pr-4">
+                      <span className="rounded border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+                        {row.entryType}
+                      </span>
+                    </td>
+                    <td className="py-2.5 pr-4 font-mono font-semibold text-emerald-300">
+                      +${row.amountUsd.toFixed(4)}
+                    </td>
+                    <td className="py-2.5 pr-4 font-mono text-slate-300">
+                      {row.network ?? "—"}
+                    </td>
+                    <td className="py-2.5 font-mono text-slate-400">
+                      {row.txHash ? `${row.txHash.slice(0, 18)}…` : "—"}
                     </td>
                   </tr>
                 ))}

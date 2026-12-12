@@ -29,12 +29,34 @@ function createTurndownService(): TurndownService {
   return turndown;
 }
 
+function cleanWhitespace(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
 /**
  * Strips HTML navigation, ads, and boilerplate using Mozilla Readability + LinkeDOM
  * and converts the core article DOM into token-efficient GitHub-Flavored Markdown.
  */
 export function htmlToCleanMarkdown(html: string, url: string): MarkdownResult {
   const { document } = parseHTML(html);
+
+  // Extract full article H1 & author metadata before Readability mutates/truncates them
+  const h1Text = cleanWhitespace(
+    document.querySelector("article h1")?.textContent ??
+      document.querySelector("main h1")?.textContent ??
+      document.querySelector("h1")?.textContent ??
+      "",
+  );
+  const metaAuthor = cleanWhitespace(
+    document.querySelector('meta[name="author"]')?.getAttribute("content") ??
+      document.querySelector('[rel="author"]')?.textContent ??
+      "",
+  );
+
+  // Remove explicitly ignored chrome/eyebrow/banner nodes prior to extraction
+  for (const el of document.querySelectorAll('[data-tollbooth-ignore="true"]')) {
+    el.remove();
+  }
 
   // Set base URI so Readability resolves relative links cleanly
   const base = document.createElement("base");
@@ -47,8 +69,12 @@ export function htmlToCleanMarkdown(html: string, url: string): MarkdownResult {
 
   const turndown = createTurndownService();
 
-  const title = parsed?.title?.trim() || document.title?.trim() || "Untitled";
-  const byline = parsed?.byline?.trim() || undefined;
+  const title =
+    h1Text || parsed?.title?.trim() || document.title?.trim() || "Untitled";
+  const byline =
+    metaAuthor ||
+    (parsed?.byline ? cleanWhitespace(parsed.byline) : undefined) ||
+    undefined;
   const excerpt = parsed?.excerpt?.trim() || undefined;
 
   let rawBodyHtml = parsed?.content ?? "";
@@ -61,8 +87,16 @@ export function htmlToCleanMarkdown(html: string, url: string): MarkdownResult {
   }
 
   let bodyMarkdown = turndown.turndown(rawBodyHtml).trim();
+  // Unescape numbered headings (e.g. "## 1\. Section" -> "## 1. Section")
+  bodyMarkdown = bodyMarkdown.replace(/^(#{1,6}\s+\d+)\\\./gm, "$1.");
+  // Remove duplicate leading H1 if Readability retained it inside the content
+  const escapedTitle = title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  bodyMarkdown = bodyMarkdown.replace(
+    new RegExp(`^#\\s+${escapedTitle}\\s*\\n+`, "i"),
+    "",
+  );
   // Collapse excessive blank lines while preserving code blocks and structure
-  bodyMarkdown = bodyMarkdown.replace(/\n{3,}/g, "\n\n");
+  bodyMarkdown = bodyMarkdown.replace(/\n{3,}/g, "\n\n").trim();
 
   const headerLines = [`# ${title}`];
   if (byline) {

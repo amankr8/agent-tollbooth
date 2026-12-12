@@ -16,10 +16,21 @@ export interface EventsSummary {
   seoBypasses: number;
   blockedHits: number;
   shadowHits: number;
+  robotsBypasses: number;
+  spoofedSeoHits: number;
   challengesIssued: number;
   paidConversions: number;
   collectedRevenueUsd: number;
   missedRevenueUsd: number;
+}
+
+export interface LedgerEntryView {
+  id: string;
+  entryType: "TOPUP" | "CRAWL_DEBIT" | "PUBLISHER_CREDIT" | "PAYOUT";
+  amountUsd: number;
+  txHash: string | null;
+  network: string | null;
+  createdAt: string;
 }
 
 export interface TelemetrySnapshot {
@@ -27,6 +38,7 @@ export interface TelemetrySnapshot {
   storeMode: string;
   summary: EventsSummary;
   events: CrawlEvent[];
+  ledger: LedgerEntryView[];
   drained?: number;
 }
 
@@ -139,6 +151,8 @@ export async function drainCrawlEventsToPostgres(): Promise<number> {
           missedRevenueMicroUsd: micro(evt.missedRevenueUsd),
           paymentMethod: evt.paymentMethod,
           txHash: evt.txHash ?? null,
+          robotsBypass: Boolean(evt.robotsBypass),
+          spoofedSeo: Boolean(evt.spoofedSeo),
           cacheStatus: evt.cacheStatus ?? null,
           latencyMs: evt.latencyMs,
           createdAt: new Date(evt.timestamp),
@@ -190,6 +204,8 @@ const emptySummary = (): EventsSummary => ({
   seoBypasses: 0,
   blockedHits: 0,
   shadowHits: 0,
+  robotsBypasses: 0,
+  spoofedSeoHits: 0,
   challengesIssued: 0,
   paidConversions: 0,
   collectedRevenueUsd: 0,
@@ -204,6 +220,8 @@ function summarizeInMemory(events: CrawlEvent[]): EventsSummary {
     if (evt.classification === "SEO_BOT") acc.seoBypasses += 1;
     if (evt.actionTaken === "BLOCK") acc.blockedHits += 1;
     if (evt.actionTaken === "SHADOW") acc.shadowHits += 1;
+    if (evt.robotsBypass) acc.robotsBypasses += 1;
+    if (evt.spoofedSeo) acc.spoofedSeoHits += 1;
     if (evt.statusCode === 200 && evt.actionTaken === "CHARGE") acc.paidConversions += 1;
     if (evt.statusCode === 402) acc.challengesIssued += 1;
     acc.collectedRevenueUsd += evt.revenueUsd;
@@ -230,6 +248,7 @@ export async function getTelemetrySnapshot(limit = 50): Promise<TelemetrySnapsho
       storeMode: store.mode,
       summary: summarizeInMemory(events),
       events,
+      ledger: [],
     };
   }
 
@@ -247,6 +266,8 @@ export async function getTelemetrySnapshot(limit = 50): Promise<TelemetrySnapsho
       seoBypasses: sql<number>`count(*) filter (where ${crawlEvents.classification} = 'SEO_BOT')::int`,
       blockedHits: sql<number>`count(*) filter (where ${crawlEvents.actionTaken} = 'BLOCK')::int`,
       shadowHits: sql<number>`count(*) filter (where ${crawlEvents.actionTaken} = 'SHADOW')::int`,
+      robotsBypasses: sql<number>`count(*) filter (where ${crawlEvents.robotsBypass} = true)::int`,
+      spoofedSeoHits: sql<number>`count(*) filter (where ${crawlEvents.spoofedSeo} = true)::int`,
       challengesIssued: sql<number>`count(*) filter (where ${crawlEvents.statusCode} = 402)::int`,
       paidConversions: sql<number>`count(*) filter (where ${crawlEvents.statusCode} = 200 and ${crawlEvents.actionTaken} = 'CHARGE')::int`,
       revenueMicro: sql<string>`coalesce(sum(${crawlEvents.revenueMicroUsd}), 0)::text`,
@@ -259,6 +280,12 @@ export async function getTelemetrySnapshot(limit = 50): Promise<TelemetrySnapsho
     .from(crawlEvents)
     .orderBy(desc(crawlEvents.createdAt))
     .limit(limit);
+
+  const recentLedger = await db
+    .select()
+    .from(ledgerEntries)
+    .orderBy(desc(ledgerEntries.createdAt))
+    .limit(25);
 
   const events: CrawlEvent[] = recent.map((r) => ({
     id: r.id,
@@ -275,8 +302,19 @@ export async function getTelemetrySnapshot(limit = 50): Promise<TelemetrySnapsho
     missedRevenueUsd: r.missedRevenueMicroUsd / 1_000_000,
     paymentMethod: r.paymentMethod,
     txHash: r.txHash ?? undefined,
+    robotsBypass: r.robotsBypass,
+    spoofedSeo: r.spoofedSeo,
     cacheStatus: (r.cacheStatus as CrawlEvent["cacheStatus"]) ?? undefined,
     latencyMs: r.latencyMs,
+  }));
+
+  const ledger: LedgerEntryView[] = recentLedger.map((row) => ({
+    id: row.id,
+    entryType: row.entryType,
+    amountUsd: row.amountMicroUsd / 1_000_000,
+    txHash: row.txHash,
+    network: row.network,
+    createdAt: row.createdAt.toISOString(),
   }));
 
   const summary: EventsSummary = agg
@@ -286,6 +324,8 @@ export async function getTelemetrySnapshot(limit = 50): Promise<TelemetrySnapsho
         seoBypasses: agg.seoBypasses,
         blockedHits: agg.blockedHits,
         shadowHits: agg.shadowHits,
+        robotsBypasses: agg.robotsBypasses,
+        spoofedSeoHits: agg.spoofedSeoHits,
         challengesIssued: agg.challengesIssued,
         paidConversions: agg.paidConversions,
         collectedRevenueUsd: Number(agg.revenueMicro) / 1_000_000,
@@ -293,5 +333,12 @@ export async function getTelemetrySnapshot(limit = 50): Promise<TelemetrySnapsho
       }
     : emptySummary();
 
-  return { source: "postgres", storeMode: store.mode, summary, events, drained };
+  return {
+    source: "postgres",
+    storeMode: store.mode,
+    summary,
+    events,
+    ledger,
+    drained,
+  };
 }

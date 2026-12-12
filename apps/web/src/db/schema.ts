@@ -1,5 +1,6 @@
 import {
   bigint,
+  boolean,
   index,
   integer,
   pgEnum,
@@ -99,6 +100,8 @@ export const crawlEvents = pgTable(
       .notNull(),
     paymentMethod: paymentMethodEnum("payment_method").default("NONE").notNull(),
     txHash: text("tx_hash"),
+    robotsBypass: boolean("robots_bypass").default(false).notNull(),
+    spoofedSeo: boolean("spoofed_seo").default(false).notNull(),
     cacheStatus: text("cache_status"),
     latencyMs: integer("latency_ms").default(0).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })

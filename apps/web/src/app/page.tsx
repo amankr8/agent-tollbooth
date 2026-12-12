@@ -15,6 +15,7 @@ export default async function HomePage() {
       databaseConnected={Boolean(process.env.DATABASE_URL)}
       initialEvents={telemetry.events}
       initialSummary={telemetry.summary}
+      initialLedger={telemetry.ledger}
     />
   );
 }

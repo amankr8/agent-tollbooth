@@ -20,8 +20,15 @@ export interface SitePolicy {
 export interface ClassificationResult {
   classification: BotClassification;
   botName: string;
-  layer: "SEO_ALLOWLIST" | "CRYPTO_SIGNATURE" | "AI_USER_AGENT" | "HUMAN_DEFAULT";
+  layer:
+    | "SEO_ALLOWLIST"
+    | "SPOOFED_SEO"
+    | "CRYPTO_SIGNATURE"
+    | "AI_USER_AGENT"
+    | "HUMAN_DEFAULT";
   verifiedSignature: boolean;
+  spoofedSeo?: boolean;
+  clientIp?: string | null;
 }
 
 export interface CachedMarkdown {
@@ -52,6 +59,8 @@ export interface CrawlEvent {
   txHash?: string;
   payer?: string;
   network?: string;
+  robotsBypass?: boolean;
+  spoofedSeo?: boolean;
   cacheStatus?: "HIT" | "MISS" | "BYPASS";
   latencyMs: number;
 }

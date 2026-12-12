@@ -66,11 +66,12 @@ async function runVerificationSuite(targetUrl: string) {
     `[PASS] 1. Human Browser UA -> ${browserRes.status} (${browserContentType})`,
   );
 
-  // 2. Googlebot SEO Allowlist -> 200 OK HTML
+  // 2. Verified Googlebot SEO Allowlist (official Googlebot CIDR) -> 200 OK HTML
   const googleRes = await fetch(targetUrl, {
     headers: {
       "User-Agent":
         "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+      "X-Forwarded-For": "66.249.66.1",
     },
   });
   const googleContentType = googleRes.headers.get("content-type") ?? "";
@@ -84,7 +85,23 @@ async function runVerificationSuite(targetUrl: string) {
     `Expected Googlebot text/html, got ${googleContentType}`,
   );
   console.log(
-    `[PASS] 2. Googlebot SEO UA -> ${googleRes.status} (${googleContentType})`,
+    `[PASS] 2. Verified Googlebot (66.249.66.1) -> ${googleRes.status} (${googleContentType})`,
+  );
+
+  // 2b. Spoofed Googlebot UA from non-Google IP -> 402 Payment Required
+  const spoofedGoogleRes = await fetch(targetUrl, {
+    headers: {
+      "User-Agent":
+        "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+      "X-Forwarded-For": "203.0.113.42",
+    },
+  });
+  assert(
+    spoofedGoogleRes.status === 402,
+    `Expected spoofed Googlebot 402, got ${spoofedGoogleRes.status}`,
+  );
+  console.log(
+    `[PASS] 2b. Spoofed Googlebot (203.0.113.42) -> 402 Blocked from free bypass`,
   );
 
   // 3. Unpaid ClaudeBot / GPTBot -> 402 Payment Required + x402 v2 headers
@@ -183,12 +200,22 @@ async function runVerificationSuite(targetUrl: string) {
     "Expected receipt transaction hash",
   );
   assert(
-    markdown.includes("# The Science of High-Hydration Sourdough"),
-    "Markdown missing article H1 title",
+    markdown.includes(
+      "# The Science of High-Hydration Sourdough: Autolyse, Fermentation & Open Crumb",
+    ),
+    "Markdown missing full article H1 title",
   );
   assert(
-    markdown.includes("Baker's Percentage Formula"),
-    "Markdown missing article section content",
+    markdown.includes("> By Elena Vance"),
+    "Markdown missing detected author byline",
+  );
+  assert(
+    markdown.includes("## 1. Baker's Percentage Formula"),
+    "Markdown heading missing or escaped numbered prefix",
+  );
+  assert(
+    !markdown.includes("Fermentation Science"),
+    "Markdown leaked eyebrow label",
   );
   assert(
     !markdown.includes("COOKIE_BANNER_BOILERPLATE"),

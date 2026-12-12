@@ -26,6 +26,8 @@ export interface TollboothMiddlewareOptions {
   classifier?: ClassifierOptions;
   /** Path prefixes protected by the tollbooth. Defaults to `['/blog']`. */
   protectedPrefixes?: string[];
+  /** Bot names disallowed by robots.txt on protected paths (for Shadow Mode bypass tracking). */
+  robotsDisallowedBots?: string[];
   /** Optional custom origin HTML fetcher (defaults to global `fetch`). */
   fetchOrigin?: (request: Request) => Promise<Response>;
   /** Optional platform waitUntil callback for non-blocking telemetry writes. */
@@ -63,6 +65,19 @@ function makeEventId(): string {
 export function createTollboothHandler(options: TollboothMiddlewareOptions = {}) {
   const store = options.policyStore ?? createPolicyStore();
   const protectedPrefixes = options.protectedPrefixes ?? ["/blog"];
+  const robotsDisallowedSet = new Set(
+    (
+      options.robotsDisallowedBots ?? [
+        "claudebot",
+        "gptbot",
+        "perplexitybot",
+        "ccbot",
+        "bytespider",
+        "google-extended",
+        "meta-externalagent",
+      ]
+    ).map((b) => b.toLowerCase()),
+  );
   const x402Config = options.x402 ?? {};
 
   return async function handleTollboothRequest(
@@ -136,6 +151,10 @@ export function createTollboothHandler(options: TollboothMiddlewareOptions = {})
       classification.botName,
       url.pathname,
     );
+    const robotsBypass =
+      Boolean(classification.spoofedSeo) ||
+      robotsDisallowedSet.has(classification.botName.toLowerCase());
+    const spoofedSeo = Boolean(classification.spoofedSeo);
 
     // 3. Enforce Policy Action
     if (rule.action === "ALLOW") {
@@ -154,6 +173,8 @@ export function createTollboothHandler(options: TollboothMiddlewareOptions = {})
           revenueUsd: 0,
           missedRevenueUsd: 0,
           paymentMethod: "NONE",
+          robotsBypass,
+          spoofedSeo,
           cacheStatus: "BYPASS",
           latencyMs: Date.now() - startedAt,
         }),
@@ -178,6 +199,8 @@ export function createTollboothHandler(options: TollboothMiddlewareOptions = {})
           revenueUsd: 0,
           missedRevenueUsd: rule.priceUsd,
           paymentMethod: "NONE",
+          robotsBypass,
+          spoofedSeo,
           cacheStatus: "BYPASS",
           latencyMs: Date.now() - startedAt,
         }),
@@ -202,6 +225,8 @@ export function createTollboothHandler(options: TollboothMiddlewareOptions = {})
           revenueUsd: 0,
           missedRevenueUsd: 0,
           paymentMethod: "NONE",
+          robotsBypass,
+          spoofedSeo,
           cacheStatus: "BYPASS",
           latencyMs: Date.now() - startedAt,
         }),
@@ -262,6 +287,8 @@ export function createTollboothHandler(options: TollboothMiddlewareOptions = {})
             revenueUsd: 0,
             missedRevenueUsd: rule.priceUsd,
             paymentMethod: "NONE",
+            robotsBypass,
+            spoofedSeo,
             cacheStatus: "BYPASS",
             latencyMs: Date.now() - startedAt,
           }),
@@ -310,6 +337,8 @@ export function createTollboothHandler(options: TollboothMiddlewareOptions = {})
           revenueUsd: 0,
           missedRevenueUsd: rule.priceUsd,
           paymentMethod: "NONE",
+          robotsBypass,
+          spoofedSeo,
           cacheStatus: "BYPASS",
           latencyMs: Date.now() - startedAt,
         }),
@@ -383,6 +412,8 @@ export function createTollboothHandler(options: TollboothMiddlewareOptions = {})
         txHash,
         payer,
         network,
+        robotsBypass,
+        spoofedSeo,
         cacheStatus,
         latencyMs: Date.now() - startedAt,
       }),
