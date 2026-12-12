@@ -1,6 +1,7 @@
 import { classifyRequest, type ClassifierOptions } from "./classifier";
 import { hashUrl, htmlToCleanMarkdown } from "./markdown";
 import {
+  createDefaultSitePolicy,
   createPolicyStore,
   normalizeDomain,
   resolvePolicyRule,
@@ -36,6 +37,8 @@ export interface TollboothMiddlewareOptions {
   classifier?: ClassifierOptions;
   /** Path prefixes protected by the tollbooth. Defaults to `['/blog']`. */
   protectedPrefixes?: string[];
+  /** When true, applies the default policy if a domain has no explicit entry in the store yet. */
+  fallbackToDefaultPolicy?: boolean;
   /** Bot names disallowed by robots.txt on protected paths (for Shadow Mode bypass tracking). */
   robotsDisallowedBots?: string[];
   /** Optional custom origin HTML fetcher (defaults to global `fetch`). */
@@ -151,7 +154,9 @@ export function createTollboothHandler(options: TollboothMiddlewareOptions = {})
     }
 
     // 2. Policy lookup from Redis / fallback store
-    const policy = await store.getPolicy(domain);
+    const policy =
+      (await store.getPolicy(domain)) ??
+      (options.fallbackToDefaultPolicy ? createDefaultSitePolicy(domain) : null);
     if (!policy) {
       return null;
     }

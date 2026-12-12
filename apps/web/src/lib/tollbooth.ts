@@ -44,6 +44,7 @@ export function getTollboothMiddleware() {
     policyStore: getPolicyStore(),
     x402: getX402Config(),
     protectedPrefixes: ["/blog"],
+    fallbackToDefaultPolicy: true,
   });
 }
 

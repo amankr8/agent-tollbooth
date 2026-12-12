@@ -43,6 +43,7 @@ export async function POST(request: NextRequest) {
       policyStore: getPolicyStore(),
       x402: getX402Config(),
       protectedPrefixes: ["/"],
+      fallbackToDefaultPolicy: true,
       fetchOrigin: async () =>
         new Response(body.html ?? "", {
           status: 200,

@@ -66,43 +66,67 @@ async function runVerificationSuite(targetUrl: string) {
     `[PASS] 1. Human Browser UA -> ${browserRes.status} (${browserContentType})`,
   );
 
-  // 2. Verified Googlebot SEO Allowlist (official Googlebot CIDR) -> 200 OK HTML
-  const googleRes = await fetch(targetUrl, {
-    headers: {
-      "User-Agent":
-        "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
-      "X-Forwarded-For": "66.249.66.1",
-    },
-  });
-  const googleContentType = googleRes.headers.get("content-type") ?? "";
-  await googleRes.text();
-  assert(
-    googleRes.status === 200,
-    `Expected Googlebot 200, got ${googleRes.status}`,
-  );
-  assert(
-    googleContentType.includes("text/html"),
-    `Expected Googlebot text/html, got ${googleContentType}`,
-  );
-  console.log(
-    `[PASS] 2. Verified Googlebot (66.249.66.1) -> ${googleRes.status} (${googleContentType})`,
-  );
+  // 2. Googlebot SEO Allowlist vs Anti-Spoofing check
+  const parsedTarget = new URL(targetUrl);
+  const isLocalHost =
+    parsedTarget.hostname === "localhost" ||
+    parsedTarget.hostname === "127.0.0.1";
 
-  // 2b. Spoofed Googlebot UA from non-Google IP -> 402 Payment Required
-  const spoofedGoogleRes = await fetch(targetUrl, {
-    headers: {
-      "User-Agent":
-        "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
-      "X-Forwarded-For": "203.0.113.42",
-    },
-  });
-  assert(
-    spoofedGoogleRes.status === 402,
-    `Expected spoofed Googlebot 402, got ${spoofedGoogleRes.status}`,
-  );
-  console.log(
-    `[PASS] 2b. Spoofed Googlebot (203.0.113.42) -> 402 Blocked from free bypass`,
-  );
+  if (isLocalHost) {
+    // On localhost, we can simulate an official Googlebot CIDR IP via X-Forwarded-For
+    const googleRes = await fetch(targetUrl, {
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+        "X-Forwarded-For": "66.249.66.1",
+      },
+    });
+    const googleContentType = googleRes.headers.get("content-type") ?? "";
+    await googleRes.text();
+    assert(
+      googleRes.status === 200,
+      `Expected Googlebot 200, got ${googleRes.status}`,
+    );
+    assert(
+      googleContentType.includes("text/html"),
+      `Expected Googlebot text/html, got ${googleContentType}`,
+    );
+    console.log(
+      `[PASS] 2. Verified Googlebot (66.249.66.1) -> ${googleRes.status} (${googleContentType})`,
+    );
+
+    // 2b. Spoofed Googlebot UA from non-Google IP -> 402 Payment Required
+    const spoofedGoogleRes = await fetch(targetUrl, {
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+        "X-Forwarded-For": "203.0.113.42",
+      },
+    });
+    assert(
+      spoofedGoogleRes.status === 402,
+      `Expected spoofed Googlebot 402, got ${spoofedGoogleRes.status}`,
+    );
+    console.log(
+      `[PASS] 2b. Spoofed Googlebot (203.0.113.42) -> 402 Blocked from free bypass`,
+    );
+  } else {
+    // On a live remote host (e.g. Vercel), the edge proxy sets the real client IP,
+    // so sending Googlebot UA from a non-Google IP must be blocked with 402.
+    const spoofedRemoteRes = await fetch(targetUrl, {
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+      },
+    });
+    assert(
+      spoofedRemoteRes.status === 402,
+      `Expected remote spoofed Googlebot 402, got ${spoofedRemoteRes.status}`,
+    );
+    console.log(
+      `[PASS] 2. Spoofed Googlebot from non-Google IP -> 402 Blocked by live CIDR check`,
+    );
+  }
 
   // 3. Unpaid ClaudeBot / GPTBot -> 402 Payment Required + x402 v2 headers
   const unpaidRes = await fetch(targetUrl, {

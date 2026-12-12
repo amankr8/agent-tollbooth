@@ -6,6 +6,7 @@ node_modules/
 dist/
 .next/
 out/
+.vercel/
 *.tsbuildinfo
 
 # Environment variables
@@ -16,3 +17,5 @@ out/
 # OS & Editor
 .DS_Store
 *.log
+.vercel
+.env*

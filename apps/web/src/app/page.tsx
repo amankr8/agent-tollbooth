@@ -1,3 +1,4 @@
+import { headers } from "next/headers";
 import { DashboardClient } from "@/components/DashboardClient";
 import { getTelemetrySnapshot } from "@/lib/telemetry";
 import { getOrSeedSitePolicy } from "@/lib/tollbooth";
@@ -5,7 +6,9 @@ import { getOrSeedSitePolicy } from "@/lib/tollbooth";
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
-  const policy = await getOrSeedSitePolicy("localhost");
+  const hdrs = await headers();
+  const host = hdrs.get("x-forwarded-host") ?? hdrs.get("host") ?? "localhost";
+  const policy = await getOrSeedSitePolicy(host);
   const telemetry = await getTelemetrySnapshot(50);
 
   return (

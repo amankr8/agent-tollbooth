@@ -9,7 +9,11 @@ import {
 const VALID_ACTIONS: PolicyAction[] = ["ALLOW", "SHADOW", "BLOCK", "CHARGE"];
 
 export async function GET(request: NextRequest) {
-  const domain = request.nextUrl.searchParams.get("domain") ?? "localhost";
+  const hostFallback =
+    request.headers.get("x-forwarded-host") ??
+    request.headers.get("host") ??
+    "localhost";
+  const domain = request.nextUrl.searchParams.get("domain") ?? hostFallback;
   const policy = await getOrSeedSitePolicy(domain);
   const store = getPolicyStore();
 
