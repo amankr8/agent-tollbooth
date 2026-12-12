@@ -1,0 +1,407 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import type {
+  BotRule,
+  CrawlEvent,
+  PolicyAction,
+  SitePolicy,
+} from "@agent-tollbooth/edge-sdk";
+
+interface EventsSummary {
+  totalHits: number;
+  aiBotHits: number;
+  seoBypasses: number;
+  blockedHits: number;
+  shadowHits: number;
+  challengesIssued: number;
+  paidConversions: number;
+  collectedRevenueUsd: number;
+  missedRevenueUsd: number;
+}
+
+interface DashboardClientProps {
+  initialPolicy: SitePolicy;
+  initialStoreMode: string;
+  databaseConnected: boolean;
+  initialEvents: CrawlEvent[];
+  initialSummary: EventsSummary;
+}
+
+const ACTION_BADGE: Record<PolicyAction, string> = {
+  ALLOW: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
+  SHADOW: "bg-amber-500/15 text-amber-300 border-amber-500/30",
+  BLOCK: "bg-rose-500/15 text-rose-300 border-rose-500/30",
+  CHARGE: "bg-indigo-500/15 text-indigo-300 border-indigo-500/30",
+};
+
+export function DashboardClient({
+  initialPolicy,
+  initialStoreMode,
+  databaseConnected,
+  initialEvents,
+  initialSummary,
+}: DashboardClientProps) {
+  const [policy, setPolicy] = useState<SitePolicy>(initialPolicy);
+  const [storeMode, setStoreMode] = useState(initialStoreMode);
+  const [events, setEvents] = useState<CrawlEvent[]>(initialEvents);
+  const [summary, setSummary] = useState<EventsSummary>(initialSummary);
+  const [saving, setSaving] = useState(false);
+  const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const refreshTelemetry = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const res = await fetch("/api/events?limit=50", { cache: "no-store" });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          events: CrawlEvent[];
+          summary: EventsSummary;
+          storeMode: string;
+        };
+        setEvents(data.events);
+        setSummary(data.summary);
+        setStoreMode(data.storeMode);
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      void refreshTelemetry();
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [refreshTelemetry]);
+
+  const updateRule = (
+    index: number,
+    patch: Partial<Pick<BotRule, "action" | "priceUsd">>,
+  ) => {
+    setPolicy((prev) => ({
+      ...prev,
+      rules: prev.rules.map((r, i) => (i === index ? { ...r, ...patch } : r)),
+    }));
+  };
+
+  const handleSavePolicy = async () => {
+    setSaving(true);
+    setSaveMessage(null);
+    try {
+      const res = await fetch("/api/policies", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(policy),
+      });
+      const data = (await res.json()) as {
+        policy?: SitePolicy;
+        persistedToDb?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !data.policy) {
+        setSaveMessage(data.error ?? "Failed to sync policy");
+        return;
+      }
+      setPolicy(data.policy);
+      setSaveMessage(
+        data.persistedToDb
+          ? "Synced to Edge Store + PostgreSQL"
+          : "Synced to Edge Policy Store (Local Mode)",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-8 px-6 py-10">
+      {/* Header */}
+      <header className="flex flex-col justify-between gap-4 border-b border-slate-800 pb-6 sm:flex-row sm:items-center">
+        <div>
+          <div className="flex items-center gap-3">
+            <h1 className="text-2xl font-bold tracking-tight text-white">
+              Agent Tollbooth
+            </h1>
+            <span className="rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-0.5 text-xs font-medium text-indigo-300">
+              x402 v2 Prototype
+            </span>
+          </div>
+          <p className="mt-1 text-sm text-slate-400">
+            AI Crawler Paywall, Shadow Mode Telemetry &amp; Clean Markdown Edge
+            Gateway
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-300">
+            Policy Store:{" "}
+            <strong className="text-emerald-400 uppercase">{storeMode}</strong>
+          </span>
+          <span className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-300">
+            DB:{" "}
+            <strong
+              className={
+                databaseConnected ? "text-emerald-400" : "text-amber-300"
+              }
+            >
+              {databaseConnected ? "POSTGRES" : "IN-MEMORY FALLBACK"}
+            </strong>
+          </span>
+          <Link
+            href="/blog/sourdough-guide"
+            className="rounded-lg bg-amber-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-amber-400"
+          >
+            View Protected Demo Post →
+          </Link>
+        </div>
+      </header>
+
+      {/* Metrics */}
+      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
+          <p className="text-xs font-medium uppercase tracking-wider text-slate-400">
+            AI Bot Hits
+          </p>
+          <p className="mt-2 text-3xl font-bold text-white">
+            {summary.aiBotHits}
+          </p>
+          <p className="mt-1 text-xs text-slate-400">
+            {summary.seoBypasses} SEO bot bypasses
+          </p>
+        </div>
+        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
+          <p className="text-xs font-medium uppercase tracking-wider text-slate-400">
+            402 → 200 Paid Conversions
+          </p>
+          <p className="mt-2 text-3xl font-bold text-emerald-400">
+            {summary.paidConversions}
+          </p>
+          <p className="mt-1 text-xs text-slate-400">
+            {summary.challengesIssued} unpaid 402 challenges
+          </p>
+        </div>
+        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
+          <p className="text-xs font-medium uppercase tracking-wider text-slate-400">
+            Collected Revenue
+          </p>
+          <p className="mt-2 text-3xl font-bold text-indigo-300">
+            ${summary.collectedRevenueUsd.toFixed(4)}
+          </p>
+          <p className="mt-1 text-xs text-slate-400">
+            Base Sepolia USDC (eip155:84532)
+          </p>
+        </div>
+        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
+          <p className="text-xs font-medium uppercase tracking-wider text-slate-400">
+            Shadow / Unpaid Leakage
+          </p>
+          <p className="mt-2 text-3xl font-bold text-amber-300">
+            ${summary.missedRevenueUsd.toFixed(4)}
+          </p>
+          <p className="mt-1 text-xs text-slate-400">
+            {summary.shadowHits} Shadow hits · {summary.blockedHits} blocked
+          </p>
+        </div>
+      </section>
+
+      {/* Policy Editor */}
+      <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-6">
+        <div className="flex flex-col justify-between gap-4 border-b border-slate-800 pb-4 sm:flex-row sm:items-center">
+          <div>
+            <h2 className="text-lg font-semibold text-white">
+              Crawler Policy Rules —{" "}
+              <span className="font-mono text-indigo-300">{policy.domain}</span>
+            </h2>
+            <p className="text-xs text-slate-400">
+              Updates sync write-through to the edge middleware store for{" "}
+              <code className="text-slate-300">/blog/*</code> routes.
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            {saveMessage && (
+              <span className="text-xs text-emerald-400">{saveMessage}</span>
+            )}
+            <button
+              type="button"
+              onClick={handleSavePolicy}
+              disabled={saving}
+              className="rounded-lg bg-indigo-500 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-400 disabled:opacity-50"
+            >
+              {saving ? "Syncing..." : "Save & Sync Policy"}
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
+              <tr>
+                <th className="py-3 pr-4">Bot Signature</th>
+                <th className="py-3 pr-4">Path Matcher</th>
+                <th className="py-3 pr-4">Enforcement Action</th>
+                <th className="py-3">Price (USD)</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/70">
+              {policy.rules.map((rule, idx) => (
+                <tr key={`${rule.botPattern}-${idx}`}>
+                  <td className="py-3 pr-4 font-mono text-xs font-medium text-white">
+                    {rule.botPattern}
+                  </td>
+                  <td className="py-3 pr-4 font-mono text-xs text-slate-400">
+                    {rule.pathPattern}
+                  </td>
+                  <td className="py-3 pr-4">
+                    <select
+                      value={rule.action}
+                      onChange={(e) =>
+                        updateRule(idx, {
+                          action: e.target.value as PolicyAction,
+                        })
+                      }
+                      className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-100"
+                    >
+                      <option value="ALLOW">ALLOW</option>
+                      <option value="SHADOW">SHADOW</option>
+                      <option value="BLOCK">BLOCK</option>
+                      <option value="CHARGE">CHARGE (HTTP 402)</option>
+                    </select>
+                  </td>
+                  <td className="py-3">
+                    <input
+                      type="number"
+                      step="0.001"
+                      min="0"
+                      value={rule.priceUsd}
+                      disabled={rule.action === "ALLOW" || rule.action === "BLOCK"}
+                      onChange={(e) =>
+                        updateRule(idx, {
+                          priceUsd: Number(e.target.value) || 0,
+                        })
+                      }
+                      className="w-28 rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 font-mono text-xs text-slate-100 disabled:opacity-40"
+                    />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* CLI Quickstart */}
+      <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-6">
+        <h2 className="text-sm font-semibold text-white">
+          Verify 402 → 200 Autonomous Agent Flow
+        </h2>
+        <p className="mt-1 text-xs text-slate-400">
+          Run the test-agent CLI against the protected sourdough guide while the
+          server is running:
+        </p>
+        <pre className="mt-3 overflow-x-auto rounded-lg border border-slate-800 bg-slate-950 p-3 font-mono text-xs text-emerald-300">
+          pnpm --filter @agent-tollbooth/test-agent verify -- --url
+          http://localhost:3000/blog/sourdough-guide
+        </pre>
+      </section>
+
+      {/* Telemetry Stream */}
+      <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-6">
+        <div className="flex items-center justify-between border-b border-slate-800 pb-4">
+          <div>
+            <h2 className="text-lg font-semibold text-white">
+              Crawl Telemetry &amp; Shadow Mode Stream
+            </h2>
+            <p className="text-xs text-slate-400">
+              Non-blocking async events emitted by{" "}
+              <code className="text-slate-300">@agent-tollbooth/edge-sdk</code>
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void refreshTelemetry()}
+            disabled={refreshing}
+            className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+          >
+            {refreshing ? "Refreshing..." : "Refresh"}
+          </button>
+        </div>
+
+        <div className="mt-4 overflow-x-auto">
+          {events.length === 0 ? (
+            <p className="py-8 text-center text-sm text-slate-500">
+              No bot crawl events recorded yet. Run{" "}
+              <code className="text-slate-300">test-agent</code> to trigger
+              live 402 challenges and Markdown deliveries.
+            </p>
+          ) : (
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-800 uppercase text-slate-400">
+                <tr>
+                  <th className="py-2.5 pr-4">Time</th>
+                  <th className="py-2.5 pr-4">Bot</th>
+                  <th className="py-2.5 pr-4">Path</th>
+                  <th className="py-2.5 pr-4">Action</th>
+                  <th className="py-2.5 pr-4">Status</th>
+                  <th className="py-2.5 pr-4">Cache</th>
+                  <th className="py-2.5 pr-4">Payment</th>
+                  <th className="py-2.5">Latency</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {events.map((evt) => (
+                  <tr key={evt.id}>
+                    <td className="py-2.5 pr-4 font-mono text-slate-400">
+                      {new Date(evt.timestamp).toLocaleTimeString()}
+                    </td>
+                    <td className="py-2.5 pr-4 font-medium text-white">
+                      {evt.botName}
+                    </td>
+                    <td className="py-2.5 pr-4 font-mono text-slate-300">
+                      {evt.path}
+                    </td>
+                    <td className="py-2.5 pr-4">
+                      <span
+                        className={`inline-block rounded border px-2 py-0.5 text-[11px] font-medium ${ACTION_BADGE[evt.actionTaken]}`}
+                      >
+                        {evt.actionTaken}
+                      </span>
+                    </td>
+                    <td className="py-2.5 pr-4 font-mono">
+                      <span
+                        className={
+                          evt.statusCode === 200
+                            ? "text-emerald-400"
+                            : evt.statusCode === 402
+                              ? "text-amber-300"
+                              : "text-rose-400"
+                        }
+                      >
+                        {evt.statusCode}
+                      </span>
+                    </td>
+                    <td className="py-2.5 pr-4 font-mono text-slate-400">
+                      {evt.cacheStatus ?? "-"}
+                    </td>
+                    <td className="py-2.5 pr-4 font-mono text-slate-300">
+                      {evt.revenueUsd > 0
+                        ? `+$${evt.revenueUsd.toFixed(3)} (${evt.paymentMethod})`
+                        : evt.missedRevenueUsd > 0
+                          ? `missed $${evt.missedRevenueUsd.toFixed(3)}`
+                          : "—"}
+                    </td>
+                    <td className="py-2.5 font-mono text-slate-400">
+                      {evt.latencyMs}ms
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}

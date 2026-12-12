@@ -1,0 +1,18 @@
+{
+  "name": "agent-tollbooth",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@12.29.0",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --filter web dev",
+    "build": "pnpm --filter @agent-tollbooth/edge-sdk build && pnpm --filter web build && pnpm --filter @agent-tollbooth/test-agent build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "pnpm --filter web lint",
+    "test:agent": "pnpm --filter @agent-tollbooth/test-agent verify",
+    "db:generate": "pnpm --filter web db:generate",
+    "db:push": "pnpm --filter web db:push"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "@agent-tollbooth/test-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/cli.js",
+  "bin": {
+    "test-agent": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsup src/cli.ts --format esm --dts --clean",
+    "typecheck": "tsc --noEmit",
+    "start": "tsx src/cli.ts",
+    "verify": "tsx src/cli.ts --verify"
+  },
+  "dependencies": {
+    "@agent-tollbooth/edge-sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "tsup": "^8.4.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3"
+  }
+}
