@@ -4,7 +4,7 @@ Drop-in AI crawler paywall: detect AI bots, block or log them (Shadow Mode), and
 
 See [PROJECT_PLAN.md](./PROJECT_PLAN.md) for the full product blueprint and roadmap.
 
-> **Status: active prototype.** Neon Postgres + Upstash Redis persistence, EIP-712 / EIP-3009 `TransferWithAuthorization` signing & verification (`viem`), and atomic Redis nonce replay protection are wired. Set `X402_FACILITATOR_URL` and a funded Base Sepolia `AGENT_PRIVATE_KEY` to settle on-chain; bot detection is currently User-Agent based.
+> **Status: full-stack prototype (Weeks 1–4 implemented).** Neon Postgres + Upstash Redis persistence, EIP-712 / EIP-3009 `TransferWithAuthorization` signing & verification (`viem`), atomic Redis nonce replay protection, Googlebot/Bingbot IP CIDR anti-spoofing + RFC 9421 Ed25519 verification, Stripe prepaid fiat credits (`Bearer agt_live_...`) with atomic Redis Lua debit, Stripe Connect Express payouts, and a WordPress PHP connector plugin are all implemented. Supply `X402_FACILITATOR_URL` + funded `AGENT_PRIVATE_KEY` for live Base Sepolia settlement and `STRIPE_SECRET_KEY` + `STRIPE_WEBHOOK_SECRET` for live Stripe checkout/payouts.
 
 ## Monorepo layout
 
@@ -12,7 +12,8 @@ See [PROJECT_PLAN.md](./PROJECT_PLAN.md) for the full product blueprint and road
 |---|---|
 | `packages/edge-sdk` | Web-standard (`Request`/`Response`) SDK: bot classification, policy store (Upstash Redis with in-memory fallback), x402 v2 challenge/verification, HTML → Markdown (Readability + Turndown) |
 | `apps/web` | Next.js (App Router) + Tailwind control plane, Drizzle ORM Postgres schema, protected demo post at `/blog/sourdough-guide` |
-| `packages/test-agent` | CLI that simulates an AI crawler and verifies the `402 → 200` flow |
+| `packages/test-agent` | CLI that simulates an AI crawler and verifies the full `402 → 200` x402, prepaid fiat, anti-spoofing, and WordPress gate flows |
+| `packages/wordpress-plugin` | Drop-in WordPress PHP plugin (`template_redirect` hook) calling `POST /api/v1/gate` |
 
 ## Quick start
 

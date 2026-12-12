@@ -11,6 +11,7 @@ interface InMemoryState {
   policies: Map<string, SitePolicy>;
   markdownCache: Map<string, { entry: CachedMarkdown; expiresAt: number }>;
   usedNonces: Map<string, number>;
+  walletBalances: Map<string, number>;
   events: CrawlEvent[];
 }
 
@@ -86,6 +87,7 @@ function getSharedMemoryState(): InMemoryState {
       policies,
       markdownCache: new Map(),
       usedNonces: new Map(),
+      walletBalances: new Map(),
       events: [],
     };
   }
@@ -198,6 +200,34 @@ export class InMemoryPolicyStore implements PolicyStore {
     this.state.usedNonces.set(key, now + ttlSeconds * 1000);
     return true;
   }
+
+  async setWalletBalance(apiKeyHash: string, balanceMicroUsd: number): Promise<void> {
+    this.state.walletBalances.set(apiKeyHash, Math.max(0, Math.round(balanceMicroUsd)));
+  }
+
+  async creditPrepaidWallet(apiKeyHash: string, amountMicroUsd: number): Promise<number> {
+    const current = this.state.walletBalances.get(apiKeyHash) ?? 0;
+    const next = current + Math.max(0, Math.round(amountMicroUsd));
+    this.state.walletBalances.set(apiKeyHash, next);
+    return next;
+  }
+
+  async debitPrepaidWallet(
+    apiKeyHash: string,
+    costMicroUsd: number,
+  ): Promise<{ ok: boolean; remainingMicroUsd: number }> {
+    const current = this.state.walletBalances.get(apiKeyHash);
+    if (current === undefined) {
+      return { ok: false, remainingMicroUsd: 0 };
+    }
+    const cost = Math.max(0, Math.round(costMicroUsd));
+    if (current < cost) {
+      return { ok: false, remainingMicroUsd: current };
+    }
+    const remaining = current - cost;
+    this.state.walletBalances.set(apiKeyHash, remaining);
+    return { ok: true, remainingMicroUsd: remaining };
+  }
 }
 
 /**
@@ -279,6 +309,44 @@ export class UpstashRedisPolicyStore implements PolicyStore {
     const key = `x402:nonce:${nonce.toLowerCase()}`;
     const result = await this.redis.set(key, "1", { nx: true, ex: ttlSeconds });
     return result === "OK";
+  }
+
+  async setWalletBalance(apiKeyHash: string, balanceMicroUsd: number): Promise<void> {
+    await this.redis.set(
+      `wallet:bal:${apiKeyHash}`,
+      Math.max(0, Math.round(balanceMicroUsd)),
+    );
+  }
+
+  async creditPrepaidWallet(apiKeyHash: string, amountMicroUsd: number): Promise<number> {
+    const next = await this.redis.incrby(
+      `wallet:bal:${apiKeyHash}`,
+      Math.max(0, Math.round(amountMicroUsd)),
+    );
+    return Number(next);
+  }
+
+  async debitPrepaidWallet(
+    apiKeyHash: string,
+    costMicroUsd: number,
+  ): Promise<{ ok: boolean; remainingMicroUsd: number }> {
+    const lua = `
+      local bal = tonumber(redis.call('GET', KEYS[1]))
+      if not bal then return {-1, 0} end
+      local cost = tonumber(ARGV[1])
+      if bal < cost then return {0, bal} end
+      local rem = redis.call('DECRBY', KEYS[1], cost)
+      return {1, rem}
+    `;
+    const res = (await this.redis.eval(
+      lua,
+      [`wallet:bal:${apiKeyHash}`],
+      [Math.max(0, Math.round(costMicroUsd))],
+    )) as [number, number];
+    return {
+      ok: Number(res?.[0]) === 1,
+      remainingMicroUsd: Number(res?.[1] ?? 0),
+    };
   }
 }
 
@@ -376,6 +444,38 @@ export class FallbackPolicyStore implements PolicyStore {
     } catch (err) {
       this.warnFallback(err);
       return this.fallback.consumePaymentNonce(nonce, ttlSeconds);
+    }
+  }
+
+  async setWalletBalance(apiKeyHash: string, balanceMicroUsd: number): Promise<void> {
+    await this.fallback.setWalletBalance(apiKeyHash, balanceMicroUsd);
+    try {
+      await this.primary.setWalletBalance(apiKeyHash, balanceMicroUsd);
+    } catch (err) {
+      this.warnFallback(err);
+    }
+  }
+
+  async creditPrepaidWallet(apiKeyHash: string, amountMicroUsd: number): Promise<number> {
+    try {
+      const next = await this.primary.creditPrepaidWallet(apiKeyHash, amountMicroUsd);
+      await this.fallback.setWalletBalance(apiKeyHash, next);
+      return next;
+    } catch (err) {
+      this.warnFallback(err);
+      return this.fallback.creditPrepaidWallet(apiKeyHash, amountMicroUsd);
+    }
+  }
+
+  async debitPrepaidWallet(
+    apiKeyHash: string,
+    costMicroUsd: number,
+  ): Promise<{ ok: boolean; remainingMicroUsd: number }> {
+    try {
+      return await this.primary.debitPrepaidWallet(apiKeyHash, costMicroUsd);
+    } catch (err) {
+      this.warnFallback(err);
+      return this.fallback.debitPrepaidWallet(apiKeyHash, costMicroUsd);
     }
   }
 }

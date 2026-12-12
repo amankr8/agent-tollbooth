@@ -59,6 +59,7 @@ export interface CrawlEvent {
   txHash?: string;
   payer?: string;
   network?: string;
+  walletKeyHash?: string;
   robotsBypass?: boolean;
   spoofedSeo?: boolean;
   cacheStatus?: "HIT" | "MISS" | "BYPASS";
@@ -148,4 +149,13 @@ export interface PolicyStore {
    * Returns `true` if the nonce is fresh and was recorded, or `false` if already used.
    */
   consumePaymentNonce(nonce: string, ttlSeconds?: number): Promise<boolean>;
+  /** Sets or updates a prepaid agent wallet balance (in micro-USD, 1 USD = 1_000_000). */
+  setWalletBalance(apiKeyHash: string, balanceMicroUsd: number): Promise<void>;
+  /** Credits (increments) a prepaid agent wallet balance in micro-USD. */
+  creditPrepaidWallet(apiKeyHash: string, amountMicroUsd: number): Promise<number>;
+  /** Atomically deducts `costMicroUsd` if balance >= cost; prevents overdraft under concurrency. */
+  debitPrepaidWallet(
+    apiKeyHash: string,
+    costMicroUsd: number,
+  ): Promise<{ ok: boolean; remainingMicroUsd: number }>;
 }

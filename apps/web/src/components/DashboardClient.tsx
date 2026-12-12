@@ -32,6 +32,14 @@ interface LedgerEntryView {
   createdAt: string;
 }
 
+interface WalletView {
+  id: string;
+  label: string;
+  apiKeyPrefix: string;
+  balanceUsd: number;
+  createdAt: string;
+}
+
 interface DashboardClientProps {
   initialPolicy: SitePolicy;
   initialStoreMode: string;
@@ -64,6 +72,34 @@ export function DashboardClient({
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [wallets, setWallets] = useState<WalletView[]>([]);
+  const [walletLabel, setWalletLabel] = useState("Research Agent");
+  const [walletAmount, setWalletAmount] = useState(5);
+  const [mintedKey, setMintedKey] = useState<string | null>(null);
+  const [minting, setMinting] = useState(false);
+  const [connectStatus, setConnectStatus] = useState<{
+    connected: boolean;
+    stripeAccountId: string | null;
+  }>({ connected: false, stripeAccountId: null });
+  const [connecting, setConnecting] = useState(false);
+
+  const refreshWalletsAndConnect = useCallback(async () => {
+    const [wRes, cRes] = await Promise.all([
+      fetch("/api/wallets", { cache: "no-store" }),
+      fetch("/api/payouts/connect", { cache: "no-store" }),
+    ]);
+    if (wRes.ok) {
+      const wData = (await wRes.json()) as { wallets: WalletView[] };
+      setWallets(wData.wallets);
+    }
+    if (cRes.ok) {
+      const cData = (await cRes.json()) as {
+        connected: boolean;
+        stripeAccountId: string | null;
+      };
+      setConnectStatus(cData);
+    }
+  }, []);
 
   const refreshTelemetry = useCallback(async () => {
     setRefreshing(true);
@@ -81,17 +117,68 @@ export function DashboardClient({
         if (data.ledger) setLedger(data.ledger);
         setStoreMode(data.storeMode);
       }
+      await refreshWalletsAndConnect();
     } finally {
       setRefreshing(false);
     }
-  }, []);
+  }, [refreshWalletsAndConnect]);
 
   useEffect(() => {
+    void refreshWalletsAndConnect();
     const timer = setInterval(() => {
       void refreshTelemetry();
     }, 5000);
     return () => clearInterval(timer);
-  }, [refreshTelemetry]);
+  }, [refreshTelemetry, refreshWalletsAndConnect]);
+
+  const handleCreateWallet = async () => {
+    setMinting(true);
+    setMintedKey(null);
+    try {
+      const res = await fetch("/api/wallets/checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label: walletLabel, amountUsd: walletAmount }),
+      });
+      const data = (await res.json()) as {
+        apiKey?: string;
+        checkoutUrl?: string;
+        mode?: string;
+      };
+      if (data.checkoutUrl) {
+        window.location.href = data.checkoutUrl;
+        return;
+      }
+      if (data.apiKey) {
+        setMintedKey(data.apiKey);
+        await refreshTelemetry();
+      }
+    } finally {
+      setMinting(false);
+    }
+  };
+
+  const handleConnectPayouts = async () => {
+    setConnecting(true);
+    try {
+      const res = await fetch("/api/payouts/connect", { method: "POST" });
+      const data = (await res.json()) as {
+        connected: boolean;
+        stripeAccountId: string | null;
+        onboardingUrl?: string;
+      };
+      if (data.onboardingUrl) {
+        window.location.href = data.onboardingUrl;
+        return;
+      }
+      setConnectStatus({
+        connected: data.connected,
+        stripeAccountId: data.stripeAccountId,
+      });
+    } finally {
+      setConnecting(false);
+    }
+  };
 
   const updateRule = (
     index: number,
@@ -431,16 +518,124 @@ export function DashboardClient({
           )}
         </div>
       </section>
+      {/* Prepaid Fiat Agent Wallets (Stripe Credits) */}
+      <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-6">
+        <div className="flex flex-col justify-between gap-4 border-b border-slate-800 pb-4 sm:flex-row sm:items-center">
+          <div>
+            <h2 className="text-lg font-semibold text-white">
+              Prepaid Fiat Agent Wallets
+            </h2>
+            <p className="text-xs text-slate-400">
+              Mint <code className="text-slate-300">Bearer agt_live_...</code>{" "}
+              API keys backed by atomic Upstash Redis balance deductions
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={walletLabel}
+              onChange={(e) => setWalletLabel(e.target.value)}
+              placeholder="Agent label"
+              className="w-36 rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+            />
+            <input
+              type="number"
+              step="1"
+              min="0.01"
+              value={walletAmount}
+              onChange={(e) => setWalletAmount(Number(e.target.value) || 1)}
+              className="w-20 rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100"
+            />
+            <button
+              type="button"
+              onClick={() => void handleCreateWallet()}
+              disabled={minting}
+              className="rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
+            >
+              {minting ? "Minting..." : "Buy / Mint Credits"}
+            </button>
+          </div>
+        </div>
+
+        {mintedKey && (
+          <div className="mt-4 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs">
+            <p className="font-semibold text-emerald-300">
+              New Prepaid API Key (copy now — shown once):
+            </p>
+            <code className="mt-1 block break-all font-mono text-emerald-100">
+              Authorization: Bearer {mintedKey}
+            </code>
+          </div>
+        )}
+
+        <div className="mt-4 overflow-x-auto">
+          {wallets.length === 0 ? (
+            <p className="py-4 text-center text-xs text-slate-500">
+              No prepaid agent wallets yet. Mint a wallet above to test fiat{" "}
+              <code className="text-slate-300">Bearer agt_live_...</code>{" "}
+              crawls.
+            </p>
+          ) : (
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-800 uppercase text-slate-400">
+                <tr>
+                  <th className="py-2 pr-4">Label</th>
+                  <th className="py-2 pr-4">Key Prefix</th>
+                  <th className="py-2 pr-4">Balance (USD)</th>
+                  <th className="py-2">Created</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {wallets.map((w) => (
+                  <tr key={w.id}>
+                    <td className="py-2 pr-4 font-medium text-white">
+                      {w.label}
+                    </td>
+                    <td className="py-2 pr-4 font-mono text-slate-300">
+                      {w.apiKeyPrefix}…
+                    </td>
+                    <td className="py-2 pr-4 font-mono font-semibold text-emerald-300">
+                      ${w.balanceUsd.toFixed(4)}
+                    </td>
+                    <td className="py-2 font-mono text-slate-400">
+                      {new Date(w.createdAt).toLocaleTimeString()}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </section>
+
       {/* Publisher Earnings Ledger */}
       <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-6">
-        <div className="border-b border-slate-800 pb-4">
-          <h2 className="text-lg font-semibold text-white">
-            Publisher Earnings Ledger
-          </h2>
-          <p className="text-xs text-slate-400">
-            Settled x402 publisher credits persisted to PostgreSQL{" "}
-            <code className="text-slate-300">ledger_entries</code>
-          </p>
+        <div className="flex flex-col justify-between gap-4 border-b border-slate-800 pb-4 sm:flex-row sm:items-center">
+          <div>
+            <h2 className="text-lg font-semibold text-white">
+              Publisher Earnings Ledger
+            </h2>
+            <p className="text-xs text-slate-400">
+              Settled x402 &amp; prepaid fiat entries persisted to PostgreSQL{" "}
+              <code className="text-slate-300">ledger_entries</code>
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            {connectStatus.connected ? (
+              <span className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 font-mono text-xs text-emerald-300">
+                Stripe Connect: {connectStatus.stripeAccountId}
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleConnectPayouts()}
+                disabled={connecting}
+                className="rounded-lg bg-indigo-500 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-400 disabled:opacity-50"
+              >
+                {connecting ? "Connecting..." : "Connect Stripe Payouts"}
+              </button>
+            )}
+          </div>
         </div>
         <div className="mt-4 overflow-x-auto">
           {ledger.length === 0 ? (
@@ -472,7 +667,9 @@ export function DashboardClient({
                       </span>
                     </td>
                     <td className="py-2.5 pr-4 font-mono font-semibold text-emerald-300">
-                      +${row.amountUsd.toFixed(4)}
+                      {row.amountUsd >= 0
+                        ? `+$${row.amountUsd.toFixed(4)}`
+                        : `-$${Math.abs(row.amountUsd).toFixed(4)}`}
                     </td>
                     <td className="py-2.5 pr-4 font-mono text-slate-300">
                       {row.network ?? "—"}

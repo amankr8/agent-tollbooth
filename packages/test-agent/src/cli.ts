@@ -270,6 +270,103 @@ async function runVerificationSuite(targetUrl: string) {
     `[PASS] 7. Fresh nonce Paid ClaudeBot fetch -> 200 OK (cache=${cacheHeader2})`,
   );
 
+  // 8. Prepaid Fiat Credits (Bearer agt_live_...) with atomic Redis overdraft protection
+  const origin = new URL(targetUrl).origin;
+  const walletRes = await fetch(`${origin}/api/wallets/checkout`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ label: "CLI Test Agent", amountUsd: 0.01 }),
+  });
+  const walletData = (await walletRes.json()) as {
+    apiKey?: string;
+    mode?: string;
+  };
+  if (walletRes.ok && walletData.mode === "local_dev" && walletData.apiKey) {
+    const prepaid1 = await fetch(targetUrl, {
+      headers: {
+        "User-Agent": "ClaudeBot/1.0 (+https://www.anthropic.com/claudebot)",
+        Authorization: `Bearer ${walletData.apiKey}`,
+      },
+    });
+    const paymentType = prepaid1.headers.get("x-tollbooth-payment");
+    const rem1 = prepaid1.headers.get("x-tollbooth-balance-remaining");
+    assert(prepaid1.status === 200, `Expected prepaid fetch #1 200, got ${prepaid1.status}`);
+    assert(paymentType === "PREPAID_FIAT", `Expected PREPAID_FIAT, got ${paymentType}`);
+    assert(rem1 === "0.005000", `Expected remaining 0.005000, got ${rem1}`);
+
+    const prepaid2 = await fetch(targetUrl, {
+      headers: {
+        "User-Agent": "ClaudeBot/1.0 (+https://www.anthropic.com/claudebot)",
+        Authorization: `Bearer ${walletData.apiKey}`,
+      },
+    });
+    assert(prepaid2.status === 200, `Expected prepaid fetch #2 200, got ${prepaid2.status}`);
+
+    const prepaid3 = await fetch(targetUrl, {
+      headers: {
+        "User-Agent": "ClaudeBot/1.0 (+https://www.anthropic.com/claudebot)",
+        Authorization: `Bearer ${walletData.apiKey}`,
+      },
+    });
+    assert(
+      prepaid3.status === 402,
+      `Expected depleted wallet fetch #3 402, got ${prepaid3.status}`,
+    );
+    console.log(
+      `[PASS] 8. Prepaid Fiat (Bearer agt_live_...) -> 200 ($0.01 -> $0.005 -> $0.000) then 402 on depletion`,
+    );
+  }
+
+  // 9. WordPress / External Connector Gate API (/api/v1/gate)
+  const gateUnpaidRes = await fetch(`${origin}/api/v1/gate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      url: `${origin}/blog/wp-sample-post`,
+      domain: new URL(targetUrl).host,
+      userAgent: "ClaudeBot/1.0",
+    }),
+  });
+  const gateUnpaid = (await gateUnpaidRes.json()) as {
+    decision?: string;
+    statusCode?: number;
+    headers?: Record<string, string>;
+  };
+  assert(
+    gateUnpaid.statusCode === 402 && gateUnpaid.decision === "PAYMENT_REQUIRED",
+    `Expected /api/v1/gate unpaid 402, got ${JSON.stringify(gateUnpaid)}`,
+  );
+
+  const wpChallenge = decodePaymentRequiredHeader(
+    gateUnpaid.headers?.["payment-required"] ?? "",
+  );
+  const wpSig = await buildSignedPaymentSignature(wpChallenge, account);
+  const gatePaidRes = await fetch(`${origin}/api/v1/gate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      url: `${origin}/blog/wp-sample-post`,
+      domain: new URL(targetUrl).host,
+      userAgent: "ClaudeBot/1.0",
+      paymentSignature: wpSig,
+      html: `<html><head><title>WP Demo</title><meta name="author" content="Jane Doe"></head><body><article><h1>WordPress Connector Post</h1><p>This WordPress article was monetized via Agent Tollbooth.</p></article></body></html>`,
+    }),
+  });
+  const gatePaid = (await gatePaidRes.json()) as {
+    decision?: string;
+    statusCode?: number;
+    body?: string;
+  };
+  assert(
+    gatePaid.statusCode === 200 &&
+      gatePaid.decision === "MARKDOWN_DELIVERED" &&
+      Boolean(gatePaid.body?.includes("# WordPress Connector Post")),
+    `Expected /api/v1/gate paid 200 Markdown, got ${JSON.stringify(gatePaid)}`,
+  );
+  console.log(
+    `[PASS] 9. WordPress Gate API (/api/v1/gate) -> unpaid 402, paid 200 Clean Markdown`,
+  );
+
   console.log(`\n--- Sample Clean Markdown Output (first 400 chars) ---`);
   console.log(markdown.slice(0, 400));
   console.log(`------------------------------------------------------`);

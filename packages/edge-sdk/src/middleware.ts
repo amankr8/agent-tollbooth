@@ -20,6 +20,16 @@ import {
 
 export const TOLLBOOTH_INTERNAL_HEADER = "x-tollbooth-internal";
 
+export async function hashApiKey(apiKey: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(apiKey.trim()),
+  );
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 export interface TollboothMiddlewareOptions {
   policyStore?: PolicyStore;
   x402?: X402Config;
@@ -259,6 +269,8 @@ export function createTollboothHandler(options: TollboothMiddlewareOptions = {})
     let txHash: string | undefined;
     let payer: string | undefined;
     let network: string | undefined;
+    let walletKeyHash: string | undefined;
+    let remainingBalanceMicroUsd: number | undefined;
 
     if (paymentSignature) {
       const requiredOption = buildPaymentOption(rule.priceUsd, x402Config);
@@ -306,20 +318,59 @@ export function createTollboothHandler(options: TollboothMiddlewareOptions = {})
       payer = verification.receipt.payer;
       network = verification.receipt.network;
       paymentReceiptHeader = encodeBase64Json(verification.receipt);
-    } else if (prepaidToken && options.verifyPrepaidToken) {
-      const prepaidCheck = await options.verifyPrepaidToken(
-        prepaidToken,
-        rule.priceUsd,
-      );
-      if (!prepaidCheck.valid) {
-        return create402Response(
-          request.url,
+    } else if (prepaidToken) {
+      const costMicroUsd = Math.round(rule.priceUsd * 1_000_000);
+      if (options.verifyPrepaidToken) {
+        const prepaidCheck = await options.verifyPrepaidToken(
+          prepaidToken,
           rule.priceUsd,
-          x402Config,
-          "Insufficient prepaid credit balance",
         );
+        if (!prepaidCheck.valid) {
+          return create402Response(
+            request.url,
+            rule.priceUsd,
+            x402Config,
+            "Invalid API key or insufficient prepaid credit balance",
+          );
+        }
+      } else {
+        const keyHash = await hashApiKey(prepaidToken);
+        const debit = await store.debitPrepaidWallet(keyHash, costMicroUsd);
+        if (!debit.ok) {
+          scheduleAsync(
+            store.recordCrawlEvent({
+              id: makeEventId(),
+              timestamp: new Date().toISOString(),
+              domain,
+              path: url.pathname,
+              userAgent,
+              botName: classification.botName,
+              classification: classification.classification,
+              actionTaken: "CHARGE",
+              statusCode: 402,
+              priceUsd: rule.priceUsd,
+              revenueUsd: 0,
+              missedRevenueUsd: rule.priceUsd,
+              paymentMethod: "NONE",
+              robotsBypass,
+              spoofedSeo,
+              cacheStatus: "BYPASS",
+              latencyMs: Date.now() - startedAt,
+            }),
+            waitUntil,
+          );
+          return create402Response(
+            request.url,
+            rule.priceUsd,
+            x402Config,
+            "Invalid API key or insufficient prepaid credit balance",
+          );
+        }
+        walletKeyHash = keyHash;
+        remainingBalanceMicroUsd = debit.remainingMicroUsd;
       }
       paymentMethod = "PREPAID_FIAT";
+      network = "stripe:prepaid";
     } else {
       // Unpaid AI Bot -> short-circuit with HTTP 402 Payment Required
       scheduleAsync(
@@ -412,6 +463,7 @@ export function createTollboothHandler(options: TollboothMiddlewareOptions = {})
         txHash,
         payer,
         network,
+        walletKeyHash,
         robotsBypass,
         spoofedSeo,
         cacheStatus,
@@ -423,10 +475,18 @@ export function createTollboothHandler(options: TollboothMiddlewareOptions = {})
     const responseHeaders = new Headers({
       "Content-Type": "text/markdown; charset=utf-8",
       "X-Tollbooth-Decision": "CHARGE_PAID",
+      "X-Tollbooth-Payment": paymentMethod,
       "X-Tollbooth-Cache": cacheStatus,
       "X-Tollbooth-Tokens": String(cached.estimatedTokens),
       "X-Tollbooth-Word-Count": String(cached.wordCount),
     });
+
+    if (remainingBalanceMicroUsd !== undefined) {
+      responseHeaders.set(
+        "X-Tollbooth-Balance-Remaining",
+        (remainingBalanceMicroUsd / 1_000_000).toFixed(6),
+      );
+    }
 
     if (paymentReceiptHeader) {
       responseHeaders.set("PAYMENT-RESPONSE", paymentReceiptHeader);

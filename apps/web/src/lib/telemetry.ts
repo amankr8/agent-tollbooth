@@ -1,7 +1,7 @@
 import { Redis } from "@upstash/redis";
 import type { CrawlEvent } from "@agent-tollbooth/edge-sdk";
 import { desc, eq, sql } from "drizzle-orm";
-import { crawlEvents, getDb, ledgerEntries, sites } from "@/db";
+import { agentWallets, crawlEvents, getDb, ledgerEntries, sites } from "@/db";
 import { getPolicyStore } from "@/lib/tollbooth";
 
 const STREAM_KEY = "crawl:events";
@@ -129,12 +129,16 @@ export async function drainCrawlEventsToPostgres(): Promise<number> {
       const ids: string[] = [];
       const rows: (typeof crawlEvents.$inferInsert)[] = [];
       const networkByEventId = new Map<string, string>();
+      const walletHashByEventId = new Map<string, string>();
       for (const [streamId, fields] of entries) {
         ids.push(streamId);
         const evt = parseStreamPayload(fields);
         if (!evt?.id) continue; // malformed entry: ack it so it doesn't block the group
         if (evt.network) {
           networkByEventId.set(evt.id, evt.network);
+        }
+        if (evt.walletKeyHash) {
+          walletHashByEventId.set(evt.id, evt.walletKeyHash);
         }
         rows.push({
           id: evt.id,
@@ -167,22 +171,57 @@ export async function drainCrawlEventsToPostgres(): Promise<number> {
           .returning({ id: crawlEvents.id });
 
         const insertedIds = new Set(inserted.map((r) => r.id));
-        const ledgerRows: (typeof ledgerEntries.$inferInsert)[] = rows
-          .filter(
-            (r) =>
-              insertedIds.has(r.id) &&
-              r.paymentMethod === "X402" &&
-              (r.revenueMicroUsd ?? 0) > 0,
-          )
-          .map((r) => ({
-            siteId: r.siteId ?? null,
-            crawlEventId: r.id,
-            entryType: "PUBLISHER_CREDIT",
-            amountMicroUsd: r.revenueMicroUsd ?? 0,
-            txHash: r.txHash ?? null,
-            network: networkByEventId.get(r.id) ?? "eip155:84532",
-            createdAt: r.createdAt,
-          }));
+        const ledgerRows: (typeof ledgerEntries.$inferInsert)[] = [];
+
+        for (const r of rows) {
+          if (!insertedIds.has(r.id) || (r.revenueMicroUsd ?? 0) <= 0) continue;
+
+          if (r.paymentMethod === "X402") {
+            ledgerRows.push({
+              siteId: r.siteId ?? null,
+              crawlEventId: r.id,
+              entryType: "PUBLISHER_CREDIT",
+              amountMicroUsd: r.revenueMicroUsd ?? 0,
+              txHash: r.txHash ?? null,
+              network: networkByEventId.get(r.id) ?? "eip155:84532",
+              createdAt: r.createdAt,
+            });
+          } else if (r.paymentMethod === "PREPAID_FIAT") {
+            const keyHash = walletHashByEventId.get(r.id);
+            let walletId: string | null = null;
+            if (keyHash) {
+              const [updatedWallet] = await db
+                .update(agentWallets)
+                .set({
+                  balanceMicroUsd: sql`greatest(0, ${agentWallets.balanceMicroUsd} - ${r.revenueMicroUsd ?? 0})`,
+                  updatedAt: new Date(),
+                })
+                .where(eq(agentWallets.apiKeyHash, keyHash))
+                .returning({ id: agentWallets.id });
+              walletId = updatedWallet?.id ?? null;
+            }
+            ledgerRows.push(
+              {
+                siteId: r.siteId ?? null,
+                walletId,
+                crawlEventId: r.id,
+                entryType: "CRAWL_DEBIT",
+                amountMicroUsd: -(r.revenueMicroUsd ?? 0),
+                network: "stripe:prepaid",
+                createdAt: r.createdAt,
+              },
+              {
+                siteId: r.siteId ?? null,
+                walletId,
+                crawlEventId: r.id,
+                entryType: "PUBLISHER_CREDIT",
+                amountMicroUsd: r.revenueMicroUsd ?? 0,
+                network: "stripe:prepaid",
+                createdAt: r.createdAt,
+              },
+            );
+          }
+        }
 
         if (ledgerRows.length > 0) {
           await db.insert(ledgerEntries).values(ledgerRows);
