@@ -4,7 +4,7 @@ Drop-in AI crawler paywall: detect AI bots, block or log them (Shadow Mode), and
 
 See [PROJECT_PLAN.md](./PROJECT_PLAN.md) for the full product blueprint and roadmap.
 
-> **Status: early local prototype.** x402 payment verification is currently a local structural simulation (no on-chain settlement, no replay protection), and bot detection is User-Agent based. Do not use in production yet.
+> **Status: active prototype.** Neon Postgres + Upstash Redis persistence, EIP-712 / EIP-3009 `TransferWithAuthorization` signing & verification (`viem`), and atomic Redis nonce replay protection are wired. Set `X402_FACILITATOR_URL` and a funded Base Sepolia `AGENT_PRIVATE_KEY` to settle on-chain; bot detection is currently User-Agent based.
 
 ## Monorepo layout
 

@@ -1,7 +1,7 @@
 import { Redis } from "@upstash/redis";
 import type { CrawlEvent } from "@agent-tollbooth/edge-sdk";
 import { desc, eq, sql } from "drizzle-orm";
-import { crawlEvents, getDb, sites } from "@/db";
+import { crawlEvents, getDb, ledgerEntries, sites } from "@/db";
 import { getPolicyStore } from "@/lib/tollbooth";
 
 const STREAM_KEY = "crawl:events";
@@ -116,10 +116,14 @@ export async function drainCrawlEventsToPostgres(): Promise<number> {
 
       const ids: string[] = [];
       const rows: (typeof crawlEvents.$inferInsert)[] = [];
+      const networkByEventId = new Map<string, string>();
       for (const [streamId, fields] of entries) {
         ids.push(streamId);
         const evt = parseStreamPayload(fields);
         if (!evt?.id) continue; // malformed entry: ack it so it doesn't block the group
+        if (evt.network) {
+          networkByEventId.set(evt.id, evt.network);
+        }
         rows.push({
           id: evt.id,
           siteId: await siteIdFor(evt.domain),
@@ -142,7 +146,33 @@ export async function drainCrawlEventsToPostgres(): Promise<number> {
       }
 
       if (rows.length > 0) {
-        await db.insert(crawlEvents).values(rows).onConflictDoNothing();
+        const inserted = await db
+          .insert(crawlEvents)
+          .values(rows)
+          .onConflictDoNothing()
+          .returning({ id: crawlEvents.id });
+
+        const insertedIds = new Set(inserted.map((r) => r.id));
+        const ledgerRows: (typeof ledgerEntries.$inferInsert)[] = rows
+          .filter(
+            (r) =>
+              insertedIds.has(r.id) &&
+              r.paymentMethod === "X402" &&
+              (r.revenueMicroUsd ?? 0) > 0,
+          )
+          .map((r) => ({
+            siteId: r.siteId ?? null,
+            crawlEventId: r.id,
+            entryType: "PUBLISHER_CREDIT",
+            amountMicroUsd: r.revenueMicroUsd ?? 0,
+            txHash: r.txHash ?? null,
+            network: networkByEventId.get(r.id) ?? "eip155:84532",
+            createdAt: r.createdAt,
+          }));
+
+        if (ledgerRows.length > 0) {
+          await db.insert(ledgerEntries).values(ledgerRows);
+        }
       }
       await redis.xack(STREAM_KEY, CONSUMER_GROUP, ids);
       processed += entries.length;

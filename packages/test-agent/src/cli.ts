@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import {
+  buildForgedPaymentSignature,
   buildSignedPaymentSignature,
+  createAgentAccount,
   decodePaymentRequiredHeader,
   decodePaymentResponseHeader,
 } from "./signer";
@@ -31,8 +33,13 @@ function assert(condition: unknown, message: string): asserts condition {
 }
 
 async function runVerificationSuite(targetUrl: string) {
+  const { account, ephemeral } = createAgentAccount();
+
   console.log(`\n=== Agent Tollbooth End-to-End Verification ===`);
-  console.log(`Target URL: ${targetUrl}\n`);
+  console.log(`Target URL: ${targetUrl}`);
+  console.log(
+    `Signer: ${account.address} (${ephemeral ? "ephemeral viem EIP-712 key" : "AGENT_PRIVATE_KEY"})\n`,
+  );
 
   // 1. Standard Browser User-Agent -> 200 OK HTML
   const browserRes = await fetch(targetUrl, {
@@ -121,8 +128,27 @@ async function runVerificationSuite(targetUrl: string) {
   );
   console.log(`[PASS] 3b. Unpaid GPTBot -> 402 Payment Required`);
 
-  // 4. Paid ClaudeBot retry with PAYMENT-SIGNATURE -> 200 OK Clean Markdown + PAYMENT-RESPONSE
-  const paymentSignature = buildSignedPaymentSignature(challenge);
+  // 4. Forged EIP-712 signature must be rejected with 402
+  const forgedSig = await buildForgedPaymentSignature(challenge, account);
+  const forgedRes = await fetch(targetUrl, {
+    headers: {
+      "User-Agent": "ClaudeBot/1.0 (+https://www.anthropic.com/claudebot)",
+      "PAYMENT-SIGNATURE": forgedSig,
+    },
+  });
+  const forgedBody = await forgedRes.text();
+  assert(
+    forgedRes.status === 402,
+    `Expected forged signature 402, got ${forgedRes.status}`,
+  );
+  assert(
+    forgedBody.toLowerCase().includes("invalid eip-712 signature"),
+    `Expected EIP-712 rejection reason, got: ${forgedBody.slice(0, 200)}`,
+  );
+  console.log(`[PASS] 4. Forged EIP-712 signature -> 402 Rejected`);
+
+  // 5. Real viem EIP-712 signed ClaudeBot retry -> 200 OK Clean Markdown + PAYMENT-RESPONSE
+  const paymentSignature = await buildSignedPaymentSignature(challenge, account);
   const paidRes = await fetch(targetUrl, {
     headers: {
       "User-Agent": "ClaudeBot/1.0 (+https://www.anthropic.com/claudebot)",
@@ -136,7 +162,7 @@ async function runVerificationSuite(targetUrl: string) {
 
   assert(
     paidRes.status === 200,
-    `Expected paid retry 200, got ${paidRes.status}`,
+    `Expected paid retry 200, got ${paidRes.status} (${markdown.slice(0, 200)})`,
   );
   assert(
     paidContentType.includes("text/markdown"),
@@ -148,6 +174,10 @@ async function runVerificationSuite(targetUrl: string) {
   );
   const receipt = decodePaymentResponseHeader(paymentResponseHeader!);
   assert(receipt.success === true, "Expected receipt.success === true");
+  assert(
+    receipt.payer.toLowerCase() === account.address.toLowerCase(),
+    `Expected receipt payer ${account.address}, got ${receipt.payer}`,
+  );
   assert(
     receipt.transaction.startsWith("0x"),
     "Expected receipt transaction hash",
@@ -174,11 +204,29 @@ async function runVerificationSuite(targetUrl: string) {
   );
 
   console.log(
-    `[PASS] 4. Paid ClaudeBot retry -> 200 OK (${paidContentType}, cache=${cacheHeader1}, tx=${receipt.transaction.slice(0, 14)}...)`,
+    `[PASS] 5. EIP-712 signed ClaudeBot -> 200 OK (${paidContentType}, cache=${cacheHeader1}, payer=${receipt.payer.slice(0, 10)}..., tx=${receipt.transaction.slice(0, 14)}...)`,
   );
 
-  // 5. Repeat paid fetch verifies Markdown cache HIT
-  const paymentSignature2 = buildSignedPaymentSignature(challenge);
+  // 6. Replay attack with identical PAYMENT-SIGNATURE -> 402 Replay Detected
+  const replayRes = await fetch(targetUrl, {
+    headers: {
+      "User-Agent": "ClaudeBot/1.0 (+https://www.anthropic.com/claudebot)",
+      "PAYMENT-SIGNATURE": paymentSignature,
+    },
+  });
+  const replayBody = await replayRes.text();
+  assert(
+    replayRes.status === 402,
+    `Expected replayed payment 402, got ${replayRes.status}`,
+  );
+  assert(
+    replayBody.toLowerCase().includes("replay"),
+    `Expected replay rejection reason, got: ${replayBody.slice(0, 200)}`,
+  );
+  console.log(`[PASS] 6. Replayed PAYMENT-SIGNATURE -> 402 Blocked (replay detected)`);
+
+  // 7. Repeat paid fetch with fresh nonce -> 200 OK + Markdown cache HIT
+  const paymentSignature2 = await buildSignedPaymentSignature(challenge, account);
   const cachedRes = await fetch(targetUrl, {
     headers: {
       "User-Agent": "ClaudeBot/1.0 (+https://www.anthropic.com/claudebot)",
@@ -192,17 +240,20 @@ async function runVerificationSuite(targetUrl: string) {
     `Expected second fetch X-Tollbooth-Cache=HIT, got ${cacheHeader2}`,
   );
   console.log(
-    `[PASS] 5. Repeat Paid ClaudeBot fetch -> 200 OK (cache=${cacheHeader2})`,
+    `[PASS] 7. Fresh nonce Paid ClaudeBot fetch -> 200 OK (cache=${cacheHeader2})`,
   );
 
-  console.log(`\n--- Sample Clean Markdown Output (first 450 chars) ---`);
-  console.log(markdown.slice(0, 450));
+  console.log(`\n--- Sample Clean Markdown Output (first 400 chars) ---`);
+  console.log(markdown.slice(0, 400));
   console.log(`------------------------------------------------------`);
   console.log(`\nAll verification checks passed!\n`);
 }
 
 async function runSingleFetch(targetUrl: string, userAgent: string) {
-  console.log(`Fetching ${targetUrl} as "${userAgent}"...`);
+  const { account, ephemeral } = createAgentAccount();
+  console.log(
+    `Fetching ${targetUrl} as "${userAgent}" (signer=${account.address}, ${ephemeral ? "ephemeral" : "env"})...`,
+  );
   const initialRes = await fetch(targetUrl, {
     headers: { "User-Agent": userAgent },
   });
@@ -226,7 +277,7 @@ async function runSingleFetch(targetUrl: string, userAgent: string) {
     `Received HTTP 402 challenge: network=${challenge.accepts[0]?.network}, amount=${challenge.accepts[0]?.amount} atomic USDC`,
   );
 
-  const signature = buildSignedPaymentSignature(challenge);
+  const signature = await buildSignedPaymentSignature(challenge, account);
   const paidRes = await fetch(targetUrl, {
     headers: {
       "User-Agent": userAgent,
@@ -240,7 +291,7 @@ async function runSingleFetch(targetUrl: string, userAgent: string) {
   const receiptHeader = paidRes.headers.get("payment-response");
   if (receiptHeader) {
     const receipt = decodePaymentResponseHeader(receiptHeader);
-    console.log(`Receipt tx: ${receipt.transaction}`);
+    console.log(`Receipt tx: ${receipt.transaction} (payer: ${receipt.payer})`);
   }
   const markdown = await paidRes.text();
   console.log("\n" + markdown);

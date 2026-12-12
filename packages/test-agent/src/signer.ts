@@ -1,14 +1,29 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import {
+  buildEip3009TypedData,
   decodeBase64Json,
   encodeBase64Json,
   type X402PaymentRequiredPayload,
   type X402PaymentResponsePayload,
   type X402PaymentSignaturePayload,
 } from "@agent-tollbooth/edge-sdk";
+import { isHex, type Hex } from "viem";
+import {
+  generatePrivateKey,
+  privateKeyToAccount,
+  type PrivateKeyAccount,
+} from "viem/accounts";
 
-export const DEFAULT_AGENT_WALLET =
-  "0xA9F2D4927a92c4C1D42d3A17E90F5D6B2A149E31";
+export function createAgentAccount(privateKey?: string): {
+  account: PrivateKeyAccount;
+  ephemeral: boolean;
+} {
+  const envKey = privateKey ?? process.env.AGENT_PRIVATE_KEY;
+  if (envKey && isHex(envKey) && envKey.length === 66) {
+    return { account: privateKeyToAccount(envKey), ephemeral: false };
+  }
+  return { account: privateKeyToAccount(generatePrivateKey()), ephemeral: true };
+}
 
 export function decodePaymentRequiredHeader(
   headerValue: string,
@@ -23,23 +38,23 @@ export function decodePaymentResponseHeader(
 }
 
 /**
- * Constructs and signs an x402 v2 EIP-3009 TransferWithAuthorization payload
- * for the first accepted payment option in the 402 challenge.
+ * Constructs and signs a real EIP-712 / EIP-3009 TransferWithAuthorization payload
+ * using viem for the first accepted payment option in the 402 challenge.
  */
-export function buildSignedPaymentSignature(
+export async function buildSignedPaymentSignature(
   challenge: X402PaymentRequiredPayload,
-  payerAddress = DEFAULT_AGENT_WALLET,
-): string {
+  account: PrivateKeyAccount,
+): Promise<string> {
   const accepted = challenge.accepts[0];
   if (!accepted) {
     throw new Error("402 challenge contains no accepted payment options");
   }
 
   const now = Math.floor(Date.now() / 1000);
-  const nonce = `0x${randomBytes(32).toString("hex")}`;
+  const nonce = `0x${randomBytes(32).toString("hex")}` as Hex;
 
   const authorization = {
-    from: payerAddress,
+    from: account.address,
     to: accepted.payTo,
     value: accepted.amount,
     validAfter: String(now - 30),
@@ -47,14 +62,59 @@ export function buildSignedPaymentSignature(
     nonce,
   };
 
-  // Deterministic 65-byte ECDSA-shaped testnet signature for local facilitator verification
-  const digest = createHash("sha256")
-    .update(JSON.stringify({ accepted, authorization }))
-    .digest("hex");
-  const digest2 = createHash("sha256")
-    .update(`sig:${digest}`)
-    .digest("hex");
-  const signature = `0x${digest}${digest2}1b`;
+  const typedData = buildEip3009TypedData(accepted, authorization);
+  const signature = await account.signTypedData({
+    domain: typedData.domain,
+    types: typedData.types,
+    primaryType: typedData.primaryType,
+    message: typedData.message,
+  });
+
+  const payload: X402PaymentSignaturePayload = {
+    x402Version: 2,
+    accepted,
+    payload: {
+      signature,
+      authorization,
+    },
+  };
+
+  return encodeBase64Json(payload);
+}
+
+/**
+ * Signs an authorization claiming `claimedAccount.address` as `from`
+ * using a different private key, to verify cryptographic forgery rejection.
+ */
+export async function buildForgedPaymentSignature(
+  challenge: X402PaymentRequiredPayload,
+  claimedAccount: PrivateKeyAccount,
+): Promise<string> {
+  const accepted = challenge.accepts[0];
+  if (!accepted) {
+    throw new Error("402 challenge contains no accepted payment options");
+  }
+
+  const impostor = privateKeyToAccount(generatePrivateKey());
+  const now = Math.floor(Date.now() / 1000);
+  const nonce = `0x${randomBytes(32).toString("hex")}` as Hex;
+
+  const authorization = {
+    from: claimedAccount.address,
+    to: accepted.payTo,
+    value: accepted.amount,
+    validAfter: String(now - 30),
+    validBefore: String(now + accepted.maxTimeoutSeconds),
+    nonce,
+  };
+
+  const typedData = buildEip3009TypedData(accepted, authorization);
+  const signature = await impostor.signTypedData({
+    domain: typedData.domain,
+    types: typedData.types,
+    primaryType: typedData.primaryType,
+    message: typedData.message,
+  });
 
   const payload: X402PaymentSignaturePayload = {
     x402Version: 2,

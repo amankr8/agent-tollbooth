@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import type {
-  X402PaymentOption,
-  X402PaymentSignaturePayload,
+import {
+  verifyEip3009Authorization,
+  type X402PaymentOption,
+  type X402PaymentSignaturePayload,
 } from "@agent-tollbooth/edge-sdk";
 
 interface SettleRequestBody {
@@ -18,8 +19,19 @@ export async function POST(request: NextRequest) {
 
     if (!payload || !requirements) {
       return NextResponse.json(
-        { success: false, errorReason: "Missing paymentPayload or paymentRequirements" },
+        {
+          success: false,
+          errorReason: "Missing paymentPayload or paymentRequirements",
+        },
         { status: 400 },
+      );
+    }
+
+    const check = await verifyEip3009Authorization(payload, requirements);
+    if (!check.valid) {
+      return NextResponse.json(
+        { success: false, errorReason: check.reason },
+        { status: 200 },
       );
     }
 
@@ -39,7 +51,7 @@ export async function POST(request: NextRequest) {
       success: true,
       transaction: txHash,
       network: requirements.network,
-      payer: auth.from,
+      payer: check.payer,
     });
   } catch (err) {
     return NextResponse.json(

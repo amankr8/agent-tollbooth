@@ -14,7 +14,8 @@
     "verify": "tsx src/cli.ts --verify"
   },
   "dependencies": {
-    "@agent-tollbooth/edge-sdk": "workspace:*"
+    "@agent-tollbooth/edge-sdk": "workspace:*",
+    "viem": "^2.23.0"
   },
   "devDependencies": {
     "@types/node": "^22.13.0",

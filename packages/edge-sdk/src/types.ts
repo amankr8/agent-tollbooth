@@ -50,6 +50,8 @@ export interface CrawlEvent {
   missedRevenueUsd: number;
   paymentMethod: "NONE" | "X402" | "PREPAID_FIAT";
   txHash?: string;
+  payer?: string;
+  network?: string;
   cacheStatus?: "HIT" | "MISS" | "BYPASS";
   latencyMs: number;
 }
@@ -132,4 +134,9 @@ export interface PolicyStore {
   ): Promise<void>;
   recordCrawlEvent(event: CrawlEvent): Promise<void>;
   listCrawlEvents(limit?: number): Promise<CrawlEvent[]>;
+  /**
+   * Atomically claims a payment nonce for replay protection.
+   * Returns `true` if the nonce is fresh and was recorded, or `false` if already used.
+   */
+  consumePaymentNonce(nonce: string, ttlSeconds?: number): Promise<boolean>;
 }

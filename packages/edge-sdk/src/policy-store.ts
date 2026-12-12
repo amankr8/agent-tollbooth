@@ -10,6 +10,7 @@ import type {
 interface InMemoryState {
   policies: Map<string, SitePolicy>;
   markdownCache: Map<string, { entry: CachedMarkdown; expiresAt: number }>;
+  usedNonces: Map<string, number>;
   events: CrawlEvent[];
 }
 
@@ -84,6 +85,7 @@ function getSharedMemoryState(): InMemoryState {
     globalThis.__agentTollboothMemoryState = {
       policies,
       markdownCache: new Map(),
+      usedNonces: new Map(),
       events: [],
     };
   }
@@ -185,6 +187,17 @@ export class InMemoryPolicyStore implements PolicyStore {
   async listCrawlEvents(limit = 50): Promise<CrawlEvent[]> {
     return this.state.events.slice(0, limit);
   }
+
+  async consumePaymentNonce(nonce: string, ttlSeconds = 3600): Promise<boolean> {
+    const key = nonce.toLowerCase();
+    const now = Date.now();
+    const existing = this.state.usedNonces.get(key);
+    if (existing !== undefined && existing > now) {
+      return false;
+    }
+    this.state.usedNonces.set(key, now + ttlSeconds * 1000);
+    return true;
+  }
 }
 
 /**
@@ -260,6 +273,12 @@ export class UpstashRedisPolicyStore implements PolicyStore {
       }
     }
     return events;
+  }
+
+  async consumePaymentNonce(nonce: string, ttlSeconds = 3600): Promise<boolean> {
+    const key = `x402:nonce:${nonce.toLowerCase()}`;
+    const result = await this.redis.set(key, "1", { nx: true, ex: ttlSeconds });
+    return result === "OK";
   }
 }
 
@@ -348,6 +367,15 @@ export class FallbackPolicyStore implements PolicyStore {
     } catch (err) {
       this.warnFallback(err);
       return this.fallback.listCrawlEvents(limit);
+    }
+  }
+
+  async consumePaymentNonce(nonce: string, ttlSeconds = 3600): Promise<boolean> {
+    try {
+      return await this.primary.consumePaymentNonce(nonce, ttlSeconds);
+    } catch (err) {
+      this.warnFallback(err);
+      return this.fallback.consumePaymentNonce(nonce, ttlSeconds);
     }
   }
 }

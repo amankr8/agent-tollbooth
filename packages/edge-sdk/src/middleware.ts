@@ -232,6 +232,8 @@ export function createTollboothHandler(options: TollboothMiddlewareOptions = {})
     let paymentMethod: CrawlEvent["paymentMethod"] = "NONE";
     let paymentReceiptHeader: string | null = null;
     let txHash: string | undefined;
+    let payer: string | undefined;
+    let network: string | undefined;
 
     if (paymentSignature) {
       const requiredOption = buildPaymentOption(rule.priceUsd, x402Config);
@@ -239,6 +241,10 @@ export function createTollboothHandler(options: TollboothMiddlewareOptions = {})
         paymentSignature,
         requiredOption,
         x402Config,
+        {
+          consumeNonce: (nonce, ttlSeconds) =>
+            store.consumePaymentNonce(nonce, ttlSeconds),
+        },
       );
       if (!verification.valid || !verification.receipt) {
         scheduleAsync(
@@ -270,6 +276,8 @@ export function createTollboothHandler(options: TollboothMiddlewareOptions = {})
       }
       paymentMethod = "X402";
       txHash = verification.receipt.transaction;
+      payer = verification.receipt.payer;
+      network = verification.receipt.network;
       paymentReceiptHeader = encodeBase64Json(verification.receipt);
     } else if (prepaidToken && options.verifyPrepaidToken) {
       const prepaidCheck = await options.verifyPrepaidToken(
@@ -373,6 +381,8 @@ export function createTollboothHandler(options: TollboothMiddlewareOptions = {})
         missedRevenueUsd: 0,
         paymentMethod,
         txHash,
+        payer,
+        network,
         cacheStatus,
         latencyMs: Date.now() - startedAt,
       }),
