@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import type {
   BotRule,
@@ -8,6 +9,8 @@ import type {
   PolicyAction,
   SitePolicy,
 } from "@agent-tollbooth/edge-sdk";
+import { authClient } from "@/lib/auth/client";
+import type { TenantSiteSummary } from "@/lib/tollbooth";
 
 interface EventsSummary {
   totalHits: number;
@@ -41,7 +44,10 @@ interface WalletView {
 }
 
 interface DashboardClientProps {
-  initialPolicy: SitePolicy;
+  publisherEmail: string;
+  publisherName: string;
+  initialSites: TenantSiteSummary[];
+  initialPolicy: SitePolicy | null;
   initialStoreMode: string;
   databaseConnected: boolean;
   initialEvents: CrawlEvent[];
@@ -57,6 +63,9 @@ const ACTION_BADGE: Record<PolicyAction, string> = {
 };
 
 export function DashboardClient({
+  publisherEmail,
+  publisherName,
+  initialSites,
   initialPolicy,
   initialStoreMode,
   databaseConnected,
@@ -64,7 +73,20 @@ export function DashboardClient({
   initialSummary,
   initialLedger,
 }: DashboardClientProps) {
-  const [policy, setPolicy] = useState<SitePolicy>(initialPolicy);
+  const router = useRouter();
+  const [sites, setSites] = useState<TenantSiteSummary[]>(initialSites);
+  const [selectedDomain, setSelectedDomain] = useState<string>(
+    initialPolicy?.domain ?? initialSites[0]?.domain ?? "",
+  );
+  const [newDomain, setNewDomain] = useState("");
+  const [addingSite, setAddingSite] = useState(false);
+  const [siteError, setSiteError] = useState<string | null>(null);
+  const [mintedSiteKey, setMintedSiteKey] = useState<{
+    domain: string;
+    key: string;
+  } | null>(null);
+
+  const [policy, setPolicy] = useState<SitePolicy | null>(initialPolicy);
   const [storeMode, setStoreMode] = useState(initialStoreMode);
   const [events, setEvents] = useState<CrawlEvent[]>(initialEvents);
   const [summary, setSummary] = useState<EventsSummary>(initialSummary);
@@ -72,6 +94,66 @@ export function DashboardClient({
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+
+  const loadPolicyForDomain = useCallback(async (domain: string) => {
+    if (!domain) return;
+    const res = await fetch(
+      `/api/policies?domain=${encodeURIComponent(domain)}`,
+      { cache: "no-store" },
+    );
+    if (res.ok) {
+      const data = (await res.json()) as {
+        policy: SitePolicy;
+        storeMode: string;
+      };
+      setPolicy(data.policy);
+      setStoreMode(data.storeMode);
+    }
+  }, []);
+
+  const handleSelectDomain = async (domain: string) => {
+    setSelectedDomain(domain);
+    setSaveMessage(null);
+    await loadPolicyForDomain(domain);
+  };
+
+  const handleAddSite = async () => {
+    if (!newDomain.trim()) return;
+    setAddingSite(true);
+    setSiteError(null);
+    setMintedSiteKey(null);
+    try {
+      const res = await fetch("/api/sites", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ domain: newDomain.trim() }),
+      });
+      const data = (await res.json()) as {
+        site?: TenantSiteSummary;
+        gateApiKey?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.site) {
+        setSiteError(data.error ?? "Failed to add site");
+        return;
+      }
+      setSites((prev) => [data.site!, ...prev]);
+      setSelectedDomain(data.site.domain);
+      setNewDomain("");
+      if (data.gateApiKey) {
+        setMintedSiteKey({ domain: data.site.domain, key: data.gateApiKey });
+      }
+      await loadPolicyForDomain(data.site.domain);
+    } finally {
+      setAddingSite(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    await authClient.signOut();
+    router.push("/auth/sign-in");
+    router.refresh();
+  };
   const [wallets, setWallets] = useState<WalletView[]>([]);
   const [walletLabel, setWalletLabel] = useState("Research Agent");
   const [walletAmount, setWalletAmount] = useState(5);
@@ -184,13 +266,20 @@ export function DashboardClient({
     index: number,
     patch: Partial<Pick<BotRule, "action" | "priceUsd">>,
   ) => {
-    setPolicy((prev) => ({
-      ...prev,
-      rules: prev.rules.map((r, i) => (i === index ? { ...r, ...patch } : r)),
-    }));
+    setPolicy((prev) =>
+      prev
+        ? {
+            ...prev,
+            rules: prev.rules.map((r, i) =>
+              i === index ? { ...r, ...patch } : r,
+            ),
+          }
+        : prev,
+    );
   };
 
   const handleSavePolicy = async () => {
+    if (!policy) return;
     setSaving(true);
     setSaveMessage(null);
     try {
@@ -257,10 +346,80 @@ export function DashboardClient({
             href="/blog/sourdough-guide"
             className="rounded-lg bg-amber-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-amber-400"
           >
-            View Protected Demo Post →
+            Demo Post →
           </Link>
+          <span className="rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-1.5 text-xs text-slate-300">
+            {publisherName} ({publisherEmail})
+          </span>
+          <button
+            type="button"
+            onClick={() => void handleSignOut()}
+            className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+          >
+            Sign Out
+          </button>
         </div>
       </header>
+
+      {/* Multi-Site Registration & Selector */}
+      <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-6">
+        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+          <div>
+            <h2 className="text-lg font-semibold text-white">
+              Your Protected Domains
+            </h2>
+            <p className="text-xs text-slate-400">
+              Register a domain to issue a scoped{" "}
+              <code className="text-slate-300">X-Tollbooth-Site-Key</code> for
+              WordPress / external connectors
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {sites.length > 0 && (
+              <select
+                value={selectedDomain}
+                onChange={(e) => void handleSelectDomain(e.target.value)}
+                className="rounded-md border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100"
+              >
+                {sites.map((s) => (
+                  <option key={s.id} value={s.domain}>
+                    {s.domain}
+                  </option>
+                ))}
+              </select>
+            )}
+            <input
+              type="text"
+              value={newDomain}
+              onChange={(e) => setNewDomain(e.target.value)}
+              placeholder="blog.example.com"
+              className="w-48 rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100"
+            />
+            <button
+              type="button"
+              onClick={() => void handleAddSite()}
+              disabled={addingSite}
+              className="rounded-lg bg-indigo-500 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-400 disabled:opacity-50"
+            >
+              {addingSite ? "Adding..." : "Add Site"}
+            </button>
+          </div>
+        </div>
+        {siteError && (
+          <p className="mt-3 text-xs text-rose-400">{siteError}</p>
+        )}
+        {mintedSiteKey && (
+          <div className="mt-3 rounded-lg border border-indigo-500/30 bg-indigo-500/10 p-3 text-xs">
+            <p className="font-semibold text-indigo-300">
+              Site Connector API Key for {mintedSiteKey.domain} (copy now — shown
+              once):
+            </p>
+            <code className="mt-1 block break-all font-mono text-indigo-100">
+              X-Tollbooth-Site-Key: {mintedSiteKey.key}
+            </code>
+          </div>
+        )}
+      </section>
 
       {/* Metrics */}
       <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -312,6 +471,7 @@ export function DashboardClient({
       </section>
 
       {/* Policy Editor */}
+      {policy ? (
       <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-6">
         <div className="flex flex-col justify-between gap-4 border-b border-slate-800 pb-4 sm:flex-row sm:items-center">
           <div>
@@ -395,6 +555,15 @@ export function DashboardClient({
           </table>
         </div>
       </section>
+      ) : (
+        <section className="rounded-xl border border-dashed border-slate-700 bg-slate-900/40 p-8 text-center">
+          <p className="text-sm text-slate-300">
+            No domains registered yet. Add your first domain above (for example{" "}
+            <code className="text-indigo-300">blog.yourdomain.com</code>) to
+            configure crawler pricing rules and get your connector API key.
+          </p>
+        </section>
+      )}
 
       {/* CLI Quickstart */}
       <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-6">

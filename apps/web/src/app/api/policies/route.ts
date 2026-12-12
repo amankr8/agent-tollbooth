@@ -1,5 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import type { PolicyAction, SitePolicy } from "@agent-tollbooth/edge-sdk";
+import {
+  normalizeDomain,
+  type PolicyAction,
+  type SitePolicy,
+} from "@agent-tollbooth/edge-sdk";
+import { eq } from "drizzle-orm";
+import { getDb, sites } from "@/db";
+import { getAuthenticatedTenant } from "@/lib/auth/server";
 import {
   getOrSeedSitePolicy,
   getPolicyStore,
@@ -8,12 +15,52 @@ import {
 
 const VALID_ACTIONS: PolicyAction[] = ["ALLOW", "SHADOW", "BLOCK", "CHARGE"];
 
+async function assertDomainAccess(
+  domain: string,
+  tenantId: string,
+): Promise<{ allowed: boolean; status?: number; error?: string }> {
+  const db = getDb();
+  if (!db) return { allowed: true };
+
+  const normalized = normalizeDomain(domain);
+  const [site] = await db
+    .select({ id: sites.id, tenantId: sites.tenantId })
+    .from(sites)
+    .where(eq(sites.domain, normalized))
+    .limit(1);
+
+  if (site && site.tenantId !== tenantId) {
+    return {
+      allowed: false,
+      status: 403,
+      error: `Domain ${normalized} belongs to another publisher`,
+    };
+  }
+  return { allowed: true };
+}
+
 export async function GET(request: NextRequest) {
+  const ctx = await getAuthenticatedTenant();
+  if (!ctx) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
   const hostFallback =
     request.headers.get("x-forwarded-host") ??
     request.headers.get("host") ??
     "localhost";
-  const domain = request.nextUrl.searchParams.get("domain") ?? hostFallback;
+  const domain = normalizeDomain(
+    request.nextUrl.searchParams.get("domain") ?? hostFallback,
+  );
+
+  const access = await assertDomainAccess(domain, ctx.tenant.id);
+  if (!access.allowed) {
+    return NextResponse.json(
+      { error: access.error },
+      { status: access.status ?? 403 },
+    );
+  }
+
   const policy = await getOrSeedSitePolicy(domain);
   const store = getPolicyStore();
 
@@ -25,9 +72,23 @@ export async function GET(request: NextRequest) {
 }
 
 export async function PUT(request: NextRequest) {
+  const ctx = await getAuthenticatedTenant();
+  if (!ctx) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
   try {
     const body = (await request.json()) as Partial<SitePolicy>;
-    const domain = body.domain ?? "localhost";
+    const domain = normalizeDomain(body.domain ?? "localhost");
+
+    const access = await assertDomainAccess(domain, ctx.tenant.id);
+    if (!access.allowed) {
+      return NextResponse.json(
+        { error: access.error },
+        { status: access.status ?? 403 },
+      );
+    }
+
     const current = await getOrSeedSitePolicy(domain);
 
     const nextDefaultAction =
@@ -58,7 +119,9 @@ export async function PUT(request: NextRequest) {
       updatedAt: new Date().toISOString(),
     };
 
-    const { persistedToDb } = await syncPolicyWriteThrough(updated);
+    const { persistedToDb } = await syncPolicyWriteThrough(updated, {
+      tenantId: ctx.tenant.id,
+    });
     return NextResponse.json({
       policy: await getOrSeedSitePolicy(domain),
       persistedToDb,

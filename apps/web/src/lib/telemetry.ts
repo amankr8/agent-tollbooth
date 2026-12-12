@@ -1,6 +1,6 @@
 import { Redis } from "@upstash/redis";
 import type { CrawlEvent } from "@agent-tollbooth/edge-sdk";
-import { desc, eq, sql } from "drizzle-orm";
+import { desc, eq, inArray, sql } from "drizzle-orm";
 import { agentWallets, crawlEvents, getDb, ledgerEntries, sites } from "@/db";
 import { getPolicyStore } from "@/lib/tollbooth";
 
@@ -271,12 +271,20 @@ function summarizeInMemory(events: CrawlEvent[]): EventsSummary {
   return acc;
 }
 
+export interface TelemetryScope {
+  domains?: string[];
+  siteIds?: string[];
+}
+
 /**
  * Returns dashboard telemetry. With Postgres configured, drains the Redis stream first
- * and reports all-time aggregates from Postgres; otherwise summarizes the recent
- * events held in the edge store.
+ * and reports all-time aggregates from Postgres scoped to the tenant's sites;
+ * otherwise summarizes recent events held in the edge store.
  */
-export async function getTelemetrySnapshot(limit = 50): Promise<TelemetrySnapshot> {
+export async function getTelemetrySnapshot(
+  limit = 50,
+  scope?: TelemetryScope,
+): Promise<TelemetrySnapshot> {
   const store = getPolicyStore();
   const db = getDb();
 
@@ -298,6 +306,23 @@ export async function getTelemetrySnapshot(limit = 50): Promise<TelemetrySnapsho
     console.warn("[tollbooth] telemetry drain failed:", err);
   }
 
+  // If tenant scope is provided and empty, return empty telemetry immediately
+  if (scope?.domains && scope.domains.length === 0) {
+    return {
+      source: "postgres",
+      storeMode: store.mode,
+      summary: emptySummary(),
+      events: [],
+      ledger: [],
+      drained,
+    };
+  }
+
+  const domainWhere =
+    scope?.domains && scope.domains.length > 0
+      ? inArray(crawlEvents.domain, scope.domains)
+      : undefined;
+
   const [agg] = await db
     .select({
       totalHits: sql<number>`count(*)::int`,
@@ -312,19 +337,30 @@ export async function getTelemetrySnapshot(limit = 50): Promise<TelemetrySnapsho
       revenueMicro: sql<string>`coalesce(sum(${crawlEvents.revenueMicroUsd}), 0)::text`,
       missedMicro: sql<string>`coalesce(sum(${crawlEvents.missedRevenueMicroUsd}), 0)::text`,
     })
-    .from(crawlEvents);
+    .from(crawlEvents)
+    .where(domainWhere);
 
   const recent = await db
     .select()
     .from(crawlEvents)
+    .where(domainWhere)
     .orderBy(desc(crawlEvents.createdAt))
     .limit(limit);
 
-  const recentLedger = await db
-    .select()
-    .from(ledgerEntries)
-    .orderBy(desc(ledgerEntries.createdAt))
-    .limit(25);
+  const ledgerWhere =
+    scope?.siteIds && scope.siteIds.length > 0
+      ? inArray(ledgerEntries.siteId, scope.siteIds)
+      : undefined;
+
+  const recentLedger =
+    scope?.siteIds && scope.siteIds.length === 0
+      ? []
+      : await db
+          .select()
+          .from(ledgerEntries)
+          .where(ledgerWhere)
+          .orderBy(desc(ledgerEntries.createdAt))
+          .limit(25);
 
   const events: CrawlEvent[] = recent.map((r) => ({
     id: r.id,

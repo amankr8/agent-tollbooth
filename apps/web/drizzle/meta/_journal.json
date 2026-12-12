@@ -15,6 +15,13 @@
       "when": 1797094034980,
       "tag": "0001_low_george_stacy",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797098308228,
+      "tag": "0002_pink_starjammers",
+      "breakpoints": true
     }
   ]
 }

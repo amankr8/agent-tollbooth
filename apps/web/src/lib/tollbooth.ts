@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import {
   createDefaultSitePolicy,
   createPolicyStore,
@@ -5,12 +6,13 @@ import {
   DEFAULT_PAY_TO_ADDRESS,
   DEFAULT_USDC_BASE_SEPOLIA,
   DEFAULT_X402_NETWORK,
+  hashApiKey,
   normalizeDomain,
   type PolicyStore,
   type SitePolicy,
   type X402Config,
 } from "@agent-tollbooth/edge-sdk";
-import { asc, eq } from "drizzle-orm";
+import { asc, desc, eq } from "drizzle-orm";
 import { botPolicies, getDb, sites, tenants } from "@/db";
 
 declare global {
@@ -109,6 +111,126 @@ export async function loadPolicyFromDb(
   };
 }
 
+export interface TenantSiteSummary {
+  id: string;
+  domain: string;
+  name: string;
+  gateApiKeyPrefix: string | null;
+  defaultAction: SitePolicy["defaultAction"];
+  defaultPriceUsd: number;
+  createdAt: string;
+}
+
+export async function listTenantSites(
+  tenantId: string,
+): Promise<TenantSiteSummary[]> {
+  const db = getDb();
+  if (!db) return [];
+
+  const rows = await db
+    .select()
+    .from(sites)
+    .where(eq(sites.tenantId, tenantId))
+    .orderBy(desc(sites.createdAt));
+
+  return rows.map((s) => ({
+    id: s.id,
+    domain: s.domain,
+    name: s.name,
+    gateApiKeyPrefix: s.gateApiKeyPrefix,
+    defaultAction: s.defaultAction,
+    defaultPriceUsd: s.defaultPriceMicroUsd / 1_000_000,
+    createdAt: s.createdAt.toISOString(),
+  }));
+}
+
+export async function registerTenantSite(input: {
+  tenantId: string;
+  domain: string;
+  name?: string;
+}): Promise<
+  | { ok: true; site: TenantSiteSummary; gateApiKey: string }
+  | { ok: false; status: number; error: string }
+> {
+  const db = getDb();
+  if (!db) {
+    return { ok: false, status: 503, error: "Database not configured" };
+  }
+
+  const domain = normalizeDomain(
+    input.domain.replace(/^https?:\/\//i, "").replace(/\/.*$/, ""),
+  );
+  if (!domain || domain.length < 3 || !/^[a-z0-9.-]+$/.test(domain)) {
+    return { ok: false, status: 400, error: "Enter a valid domain (e.g. blog.example.com)" };
+  }
+
+  const [existing] = await db
+    .select()
+    .from(sites)
+    .where(eq(sites.domain, domain))
+    .limit(1);
+
+  if (existing) {
+    return {
+      ok: false,
+      status: 409,
+      error:
+        existing.tenantId === input.tenantId
+          ? `Domain ${domain} is already registered to your account`
+          : `Domain ${domain} is already registered by another publisher`,
+    };
+  }
+
+  const gateApiKey = `tb_site_${randomBytes(24).toString("hex")}`;
+  const gateApiKeyPrefix = gateApiKey.slice(0, 16);
+  const gateApiKeyHash = await hashApiKey(gateApiKey);
+  const defaultPolicy = createDefaultSitePolicy(domain);
+
+  const [inserted] = await db
+    .insert(sites)
+    .values({
+      tenantId: input.tenantId,
+      domain,
+      name: (input.name?.trim() || domain).slice(0, 80),
+      gateApiKeyPrefix,
+      gateApiKeyHash,
+      defaultAction: defaultPolicy.defaultAction,
+      defaultPriceMicroUsd: Math.round(defaultPolicy.defaultPriceUsd * 1_000_000),
+    })
+    .returning();
+
+  if (!inserted) {
+    return { ok: false, status: 500, error: "Failed to register site" };
+  }
+
+  await db.insert(botPolicies).values(
+    defaultPolicy.rules.map((rule, position) => ({
+      siteId: inserted.id,
+      position,
+      botPattern: rule.botPattern,
+      pathPattern: rule.pathPattern,
+      action: rule.action,
+      priceMicroUsd: Math.round(rule.priceUsd * 1_000_000),
+    })),
+  );
+
+  await getPolicyStore().setPolicy(domain, defaultPolicy);
+
+  return {
+    ok: true,
+    site: {
+      id: inserted.id,
+      domain: inserted.domain,
+      name: inserted.name,
+      gateApiKeyPrefix: inserted.gateApiKeyPrefix,
+      defaultAction: inserted.defaultAction,
+      defaultPriceUsd: inserted.defaultPriceMicroUsd / 1_000_000,
+      createdAt: inserted.createdAt.toISOString(),
+    },
+    gateApiKey,
+  };
+}
+
 /**
  * Write-through policy sync: persists to PostgreSQL (source of truth) first when
  * DATABASE_URL is configured, then updates the edge PolicyStore (Redis / In-Memory)
@@ -116,6 +238,7 @@ export async function loadPolicyFromDb(
  */
 export async function syncPolicyWriteThrough(
   policy: SitePolicy,
+  options: { tenantId?: string } = {},
 ): Promise<{ persistedToDb: boolean }> {
   const domain = normalizeDomain(policy.domain);
   const store = getPolicyStore();
@@ -125,13 +248,14 @@ export async function syncPolicyWriteThrough(
     updatedAt: new Date().toISOString(),
   };
 
-  const persistedToDb = await persistPolicyToDb(normalizedPolicy);
+  const persistedToDb = await persistPolicyToDb(normalizedPolicy, options.tenantId);
   await store.setPolicy(domain, normalizedPolicy);
   return { persistedToDb };
 }
 
 async function persistPolicyToDb(
   normalizedPolicy: SitePolicy,
+  explicitTenantId?: string,
 ): Promise<boolean> {
   const domain = normalizedPolicy.domain;
   const db = getDb();
@@ -140,22 +264,25 @@ async function persistPolicyToDb(
   }
 
   try {
-    const existingTenant = await db
-      .select()
-      .from(tenants)
-      .where(eq(tenants.email, "demo@agent-tollbooth.local"))
-      .limit(1);
-
-    let tenantId = existingTenant[0]?.id;
+    let tenantId = explicitTenantId;
     if (!tenantId) {
-      const inserted = await db
-        .insert(tenants)
-        .values({
-          email: "demo@agent-tollbooth.local",
-          name: "Demo Publisher",
-        })
-        .returning({ id: tenants.id });
-      tenantId = inserted[0]?.id;
+      const existingTenant = await db
+        .select()
+        .from(tenants)
+        .where(eq(tenants.email, "demo@agent-tollbooth.local"))
+        .limit(1);
+
+      tenantId = existingTenant[0]?.id;
+      if (!tenantId) {
+        const inserted = await db
+          .insert(tenants)
+          .values({
+            email: "demo@agent-tollbooth.local",
+            name: "Demo Publisher",
+          })
+          .returning({ id: tenants.id });
+        tenantId = inserted[0]?.id;
+      }
     }
 
     if (!tenantId) {

@@ -53,6 +53,8 @@ export const sites = pgTable("sites", {
     .references(() => tenants.id, { onDelete: "cascade" }),
   domain: text("domain").notNull().unique(),
   name: text("name").notNull(),
+  gateApiKeyPrefix: text("gate_api_key_prefix"),
+  gateApiKeyHash: text("gate_api_key_hash").unique(),
   defaultAction: policyActionEnum("default_action").default("CHARGE").notNull(),
   defaultPriceMicroUsd: integer("default_price_micro_usd")
     .default(5000)

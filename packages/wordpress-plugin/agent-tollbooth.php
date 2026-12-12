@@ -13,6 +13,7 @@ if (!defined('ABSPATH')) {
 }
 
 define('AGENT_TOLLBOOTH_OPTION_ENDPOINT', 'agent_tollbooth_gateway_url');
+define('AGENT_TOLLBOOTH_OPTION_SITE_KEY', 'agent_tollbooth_site_key');
 define('AGENT_TOLLBOOTH_OPTION_PREFIX', 'agent_tollbooth_path_prefix');
 
 /**
@@ -30,11 +31,17 @@ function agent_tollbooth_is_candidate_bot(string $ua): bool {
  */
 function agent_tollbooth_call_gate(string $gateway_url, array $payload): ?array {
     $endpoint = rtrim($gateway_url, '/') . '/api/v1/gate';
+    $headers = [
+        'Content-Type' => 'application/json',
+    ];
+    $site_key = trim((string) get_option(AGENT_TOLLBOOTH_OPTION_SITE_KEY, ''));
+    if ($site_key !== '') {
+        $headers['X-Tollbooth-Site-Key'] = $site_key;
+    }
+
     $response = wp_remote_post($endpoint, [
         'timeout' => 8,
-        'headers' => [
-            'Content-Type' => 'application/json',
-        ],
+        'headers' => $headers,
         'body' => wp_json_encode($payload),
     ]);
 
@@ -153,6 +160,7 @@ add_action('template_redirect', 'agent_tollbooth_template_redirect', 1);
  */
 function agent_tollbooth_register_settings(): void {
     register_setting('agent_tollbooth_settings', AGENT_TOLLBOOTH_OPTION_ENDPOINT);
+    register_setting('agent_tollbooth_settings', AGENT_TOLLBOOTH_OPTION_SITE_KEY);
     register_setting('agent_tollbooth_settings', AGENT_TOLLBOOTH_OPTION_PREFIX);
 }
 add_action('admin_init', 'agent_tollbooth_register_settings');
@@ -186,6 +194,19 @@ function agent_tollbooth_render_settings_page(): void {
                             value="<?php echo esc_attr((string) get_option(AGENT_TOLLBOOTH_OPTION_ENDPOINT, 'http://localhost:3000')); ?>"
                             class="regular-text"
                             placeholder="https://tollbooth.yourdomain.com"
+                        />
+                    </td>
+                </tr>
+                <tr>
+                    <th scope="row"><label for="agent_tollbooth_site_key">Site API Key (tb_site_...)</label></th>
+                    <td>
+                        <input
+                            type="password"
+                            id="agent_tollbooth_site_key"
+                            name="<?php echo esc_attr(AGENT_TOLLBOOTH_OPTION_SITE_KEY); ?>"
+                            value="<?php echo esc_attr((string) get_option(AGENT_TOLLBOOTH_OPTION_SITE_KEY, '')); ?>"
+                            class="regular-text"
+                            placeholder="tb_site_..."
                         />
                     </td>
                 </tr>

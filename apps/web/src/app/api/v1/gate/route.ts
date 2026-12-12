@@ -1,5 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createTollboothHandler } from "@agent-tollbooth/edge-sdk";
+import {
+  createTollboothHandler,
+  hashApiKey,
+  normalizeDomain,
+} from "@agent-tollbooth/edge-sdk";
+import { eq } from "drizzle-orm";
+import { getDb, sites } from "@/db";
 import { getPolicyStore, getX402Config } from "@/lib/tollbooth";
 
 interface GateRequestBody {
@@ -14,8 +20,8 @@ interface GateRequestBody {
 
 /**
  * External connector gateway API (used by the WordPress PHP plugin and non-Next.js hosts).
- * Runs the exact @agent-tollbooth/edge-sdk classification, Redis policy check, payment
- * verification (x402 or prepaid Bearer agt_live_...), and Readability HTML-to-Markdown engine.
+ * If the target site has a per-site connector API key (`tb_site_...`) configured in Postgres,
+ * callers must present a matching `X-Tollbooth-Site-Key` header.
  */
 export async function POST(request: NextRequest) {
   try {
@@ -25,6 +31,35 @@ export async function POST(request: NextRequest) {
     }
 
     const parsedUrl = new URL(body.url);
+    const domain = normalizeDomain(body.domain ?? parsedUrl.host);
+
+    // Enforce per-site connector API key when registered for this domain
+    const db = getDb();
+    if (db) {
+      const [site] = await db
+        .select({ gateApiKeyHash: sites.gateApiKeyHash })
+        .from(sites)
+        .where(eq(sites.domain, domain))
+        .limit(1);
+
+      if (site?.gateApiKeyHash) {
+        const providedKey = request.headers.get("x-tollbooth-site-key")?.trim();
+        if (!providedKey) {
+          return NextResponse.json(
+            { error: "Unauthorized: missing X-Tollbooth-Site-Key header" },
+            { status: 401 },
+          );
+        }
+        const providedHash = await hashApiKey(providedKey);
+        if (providedHash !== site.gateApiKeyHash) {
+          return NextResponse.json(
+            { error: "Unauthorized: invalid X-Tollbooth-Site-Key" },
+            { status: 401 },
+          );
+        }
+      }
+    }
+
     const headers = new Headers({
       host: body.domain ?? parsedUrl.host,
       "user-agent": body.userAgent ?? "",
